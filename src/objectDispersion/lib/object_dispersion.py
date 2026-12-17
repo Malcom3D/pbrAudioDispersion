@@ -107,13 +107,13 @@ class ObjectDispersion:
     
     def _load_modal_data(self, config_obj: Any) -> Dict[str, Any]:
         """Load modal model data from .lib file."""
-        cache_path = self.config.system.cache_path
-        obj_name = config_obj.name
+        modal_path = self.config.system.modal_path
+        lib_name = config_obj.hash
         
         if config_obj.proxy_type is not False:
-            obj_name = f"{config_obj.name}_proxy_{config_obj.proxy_type}"
+            lib_name = f"{lib_name}_proxy_{config_obj.proxy_type}"
         
-        lib_file = f"{cache_path}/dsp/{obj_name}.lib"
+        lib_file = f"{modal_path}/{lib_name}.lib"
         
         if not os.path.exists(lib_file):
             debug_print(f"Warning: Modal model not found for {obj_name}, using fallback")
@@ -123,26 +123,31 @@ class ObjectDispersion:
     
     def _create_fallback_modal_data(self, config_obj: Any) -> Dict[str, Any]:
         """Create fallback modal data when .lib file is not available."""
-        n_modes = self.config.system.modal_modes
-        
-        # Generate reasonable modal frequencies
-        frequencies = np.logspace(np.log10(config_obj.acoustic_shader.low_frequency or 20), np.log10(config_obj.acoustic_shader.high_frequency or 20000), n_modes)
-        
-        # Generate T60 values
-        damping = config_obj.acoustic_shader.damping or 0.02
-        t60s = 3 * np.log(10) / (np.pi * damping * frequencies)
-        t60s = np.clip(t60s, 0.001, 10.0)
-        
-        # Generate placeholder gains
-        n_vertices = 100  # Estimated
-        gains = np.random.randn(n_modes, n_vertices) * 0.1
-        
-        return {
-            'frequencies': frequencies,
-            't60s': t60s,
-            'gains': gains,
-            'nModes': n_modes
-        }
+        # ToDo: use pym2f to compute the modal model with modal_modes argument
+        # if the object is in any <collection>/config.json, use the config_json.system.modal_modes
+        # use fallback modal_modes if the object is not in any <collection>/config.json
+        pass
+
+#        n_modes = self.config.system.modal_modes
+#        
+#        # Generate reasonable modal frequencies
+#        frequencies = np.logspace(np.log10(config_obj.acoustic_shader.low_frequency or 20), np.log10(config_obj.acoustic_shader.high_frequency or 20000), n_modes)
+#        
+#        # Generate T60 values
+#        damping = config_obj.acoustic_shader.damping or 0.02
+#        t60s = 3 * np.log(10) / (np.pi * damping * frequencies)
+#        t60s = np.clip(t60s, 0.001, 10.0)
+#        
+#        # Generate placeholder gains
+#        n_vertices = 100  # Estimated
+#        gains = np.random.randn(n_modes, n_vertices) * 0.1
+#        
+#        return {
+#            'frequencies': frequencies,
+#            't60s': t60s,
+#            'gains': gains,
+#            'nModes': n_modes
+#        }
     
     def _compute_dispersion(self, config_obj: Any, modal_data: Dict[str, Any], vertices: np.ndarray, normals: np.ndarray, faces: np.ndarray, trajectory: Optional[Any]) -> ObjectDispersionPattern:
         """
