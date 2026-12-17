@@ -38,13 +38,7 @@ class DispersionAwareRayTracer:
         self.dispersion_calculator = ObjectDispersion(self.entity_manager)
         self.dispersion_cache: Dict[int, ObjectDispersionPattern] = {}
     
-    def get_source_radiation(
-        self,
-        obj_idx: int,
-        frequency: float,
-        direction: np.ndarray,
-        sample_idx: float
-    ) -> float:
+    def get_source_radiation(self, obj_idx: int, frequency: float, direction: np.ndarray, sample_idx: float) -> float:
         """
         Get radiation from an object in a specific direction.
         
@@ -66,12 +60,7 @@ class DispersionAwareRayTracer:
         
         return radiation
     
-    def get_initial_ray_distribution(
-        self,
-        obj_idx: int,
-        sample_idx: float,
-        n_rays: int = 64
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    def get_initial_ray_distribution(self, obj_idx: int, sample_idx: float, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray]:
         """
         Get optimal ray distribution for an object based on its dispersion pattern.
         
