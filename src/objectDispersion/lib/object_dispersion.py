@@ -113,7 +113,7 @@ class ObjectDispersion:
         if config_obj.proxy_type is not False:
             obj_name = f"{config_obj.name}_proxy_{config_obj.proxy_type}"
         
-        lib_file = f"{cache_path}/dspsp/{obj_name}.lib"
+        lib_file = f"{cache_path}/dsp/{obj_name}.lib"
         
         if not os.path.exists(lib_file):
             debug_print(f"Warning: Modal model not found for {obj_name}, using fallback")
