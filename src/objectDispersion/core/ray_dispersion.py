@@ -49,7 +49,7 @@ class DispersionAwareRayTracer:
             dispersion = self.dispersion_calculator.compute(obj_idx)
             self.dispersion_cache[obj_idx] = dispersion
         else:
-            dispersion = = self.dispersion_cache[obj_idx]
+            dispersion = self.dispersion_cache[obj_idx]
         
         # Get radiation strength
         radiation = self.dispersion_calculator.get_radiation_for_ray_tracer(
@@ -95,7 +95,7 @@ class DispersionAwareRayTracer:
         directions = np.zeros((n_rays, 3))
         intensities = np.zeros(n_rays)
         
-        # Use importance importance sampling based on radiation pattern
+        # Use importance sampling based on radiation pattern
         for i in range(n_rays):
             # Random direction
             theta = np.random.uniform(0, 2 * np.pi)
