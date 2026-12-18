@@ -165,6 +165,8 @@ class ObjectDispersion:
         for mode_idx in range(n_modes):
             frequency = modal_data['frequencies'][mode_idx]
             t60 = modal_data['t60s'][mode_idx]
+
+            ########### ERROR modal_data['gains'][vertex_idx][mode_idx]
             gains = modal_data['gains'][mode_idx] if mode_idx < len(modal_data['gains']) else np.ones(n_vertices) * 0.1
             
             # Compute mode shape from gains
