@@ -1,0 +1,64 @@
+# Copyright (C) 2025 Malcom3D <malcom3d.gpl@gmail.com>
+#
+# This file is part of pbrAudio.
+#
+# pbrAudio is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# pbrAudio is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with pbrAudio.  If not, see <https://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import os
+import numpy as np
+from typing import Dict, List, Tuple, Optional, Any
+from dataclasses import dataclass, field
+from scipy.spatial import ConvexHull
+
+from pbrAudioCommon import EntityManager
+from pbrAudioCommon import _parse_lib, _load_mesh
+from pbrAudioCommon import debug_print, set_debug, set_debug_prefix
+
+from .dispersion_data import ObjectDispersionPattern, ModalRadiator
+
+@dataclass
+class ObjectDispersion:
+    """
+    Main class for computing object dispersion patterns.
+    Bridges modal synthesis with acoustic propagation.
+    """
+    entity_manager: EntityManager
+
+    def __post_init__(self):
+        self.config = self.entity_manager.get('config')
+        set_debug(self.config.system.debug)
+        set_debug_prefix(self.__class__.__name__)
+        self.cache_path = f"{self.config.system.cache_path}/dispersion"
+        os.makedirs(self.cache_path, exist_ok=True)
+
+        # Initialize spherical harmonics for radiation pattern decomposition
+        self._init_spherical_harmonics()
+
+    def _init_spherical_harmonics(self, max_order: int = 4):
+        """Initialize spherical harmonics basis functions."""
+        self.sh_max_order = max_order
+        self.n_harmonics = (max_order + 1) ** 2
+
+        # Generate sampling directions on sphere
+        n_samples = 1000
+        phi = np.pi * (3. - np.sqrt(5.))  # Golden angle
+        theta = phi * np.arange(n_samples)
+        z = np.linspace(1 - 1/n_samples, 1/n_samples - 1, n_samples)
+        radius = np.sqrt(1 - z * z)
+
+        self.sample_azimuths = np.arctan2(radius * np.sin(theta), radius * np.cos(theta))
+        self.sample_elevations = np.arcsin(z)
+
+

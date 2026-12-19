@@ -61,7 +61,7 @@ class ObjectDispersion:
         self.sample_azimuths = np.arctan2(radius * np.sin(theta), radius * np.cos(theta))
         self.sample_elevations = np.arcsin(z)
     
-    def compute(self, obj_idx: int) -> ObjectDispersionPattern:
+    def compute(self, obj_idx: int, frame_idx: int = 0) -> ObjectDispersionPattern:
         """
         Compute dispersion pattern for a a given object.
         
@@ -87,7 +87,7 @@ class ObjectDispersion:
         modal_data = self._load_modal_data(config_obj)
         
         # Get object geometry
-        vertices, normals, faces = _load_mesh(config_obj, 0)
+        vertices, normals, faces = _load_mesh(config_obj, frame_idx)
         
         # Get trajectory information
         trajectories = self.entity_manager.get('trajectories')
@@ -126,7 +126,9 @@ class ObjectDispersion:
         # ToDo: use pym2f to compute the modal model with modal_modes argument
         # if the object is in any <collection>/config.json, use the config_json.system.modal_modes
         # use fallback modal_modes if the object is not in any <collection>/config.json
-        pass
+        from rigidBody import Pym2f
+        py_m2f = Pym2f(self.entity_manager)
+        py_m2f.compute(config_obj.idx)
 
 #        n_modes = self.config.system.modal_modes
 #        
