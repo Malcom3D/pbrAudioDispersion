@@ -16,16 +16,24 @@
 # along with pbrAudio.  If not, see <https://www.gnu.org/licenses/>.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-__version__ = "0.0.3"
+__version__ = "0.0.4"
 __author__ = "Malcom3D"
 __description__ = "Radiation and Dispersion Pattern Engine and Library for the physically based rendered Audio suite pbrAudio."
 
 import os, sys
 import numpy as np
 
+from .core.ray_dispersion import RayDispersion
+from .lib.dispersion_data import ModalRadiator, ObjectDispersionPattern
+from .lib.object_dispersion import ObjectDispersion
+
+
 decimals = 18
 np.set_printoptions(precision=decimals, floatmode='fixed', threshold=np.inf)
 
 __all__ = [
-     ''
+     'RayDispersion',
+     'ModalRadiator',
+     'ObjectDispersionPattern',
+     'ObjectDispersion'
 ]
