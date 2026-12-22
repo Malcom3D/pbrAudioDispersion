@@ -209,6 +209,12 @@ class RayDispersion:
         Returns:
             Array of occluded vertex indices
         """
+#from pbrAudioCommon import SharedTextStorageReader
+#r = SharedTextStorageReader(config.storage.shared_storage.shared_path)
+#occluded_vertices = r.read(config_obj.hash, "OccludedVertices")
+
+
+
         occluded_vertices = np.array([], dtype=np.int32)
 
         # Get score tracks
