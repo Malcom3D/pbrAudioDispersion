@@ -24,7 +24,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial import cKDTree
 
 from pbrAudioCommon import EntityManager
-from pbrAudioCommon import _parse_lib, _load_mesh
+from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose
 
 from .dispersion_data import ObjectDispersionPattern, ModalRadiator
 
@@ -40,8 +40,8 @@ class ObjectDispersion:
 
     def __post_init__(self):
         self.config = self.entity_manager.get('config')
-        self.cache_path = f"{self.config.system.cache_path}/dispersion"
-        os.makedirs(self.cache_path, exist_ok=True)
+#        self.cache_path = self.config.system.cache_path
+#        os.makedirs(self.cache_path, exist_ok=True)
 
         # Get frequency bands from pbrAudioRay config
         self.frequency_bands = self.entity_manager.get('frequency_bands')
@@ -68,7 +68,7 @@ class ObjectDispersion:
         self.sample_azimuths = np.arctan2(radius * np.sin(theta), radius * np.cos(theta))
         self.sample_elevations = np.arcsin(z)
 
-    def compute(self, obj_idx: int) -> ObjectDispersionPattern:
+    def compute(self, obj_idx: int, frame_idx: int = 0) -> ObjectDispersionPattern:
         """
         Compute dispersion pattern for an object.
 
@@ -93,25 +93,8 @@ class ObjectDispersion:
         # Get modal model parameters
         modal_data = self self._load_modal_data(config_obj)
 
-        # Get object geometry from physicsSolver trajectory
-        trajectories = self.physics_entity_manager.get('trajectories')
-        trajectory = None
-        vertices = None
-        normals = None
-        faces = None
-
-        for t_idx, traj in trajectories.items():
-            if hasattr(traj, 'obj_idx') and traj.obj_idx == obj_idx:
-                trajectory = traj
-                # Get mesh data at frame 0
-                vertices = trajectory.get_vertices(0)
-                normals = trajectory.get_normals(0)
-                faces = trajectory.get_faces()
-                break
-
-        # If no trajectory found, load from mesh files
-        if vertices is None:
-            vertices, normals, faces = _load_mesh(config_obj, 0)
+        # Get object geometry
+        vertices, normals, faces = _load_mesh(config_obj, frame_idx)
 
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()
@@ -123,12 +106,11 @@ class ObjectDispersion:
             vertices=vertices,
             normals=normals,
             faces=faces,
-            trajectory=trajectory,
             freq_bands=freq_bands
         )
 
-        # Save to cache
-        self._save_dispersion(dispersion_pattern, config_obj.name)
+#        # Save to cache
+#        self._save_dispersion(dispersion_pattern, config_obj.name)
 
         return dispersion_pattern
 
@@ -165,16 +147,7 @@ class ObjectDispersion:
             
         return self._load_modal_data(config_obj)
 
-    def _compute_dispersion(
-        self,
-        config_obj: Any,
-        modal_data: Dict[str, Any],
-        vertices: np.ndarray,
-        normals: np.ndarray,
-        faces: np.ndarray,
-        trajectory: Optional[TrajectoryData],
-        freq_bands: List[Tuple[float, float]]
-    ) -> ObjectDispersionPattern:
+    def _compute_dispersion(self, config_obj: Any, modal_data: Dict[str, Any], vertices: np.ndarray, normals: np.ndarray, faces: np.ndarray, freq_bands: List[Tuple[float, float]]) -> ObjectDispersionPattern:
         """
         Compute the complete dispersion pattern for an object.
 
@@ -186,7 +159,6 @@ class ObjectDispersion:
             vertices: Vertex positions
             normals: Vertex normals
             faces: Face indices
-            trajectory: Object trajectory (optional)
             freq_bands: Frequency bands from pbrAudioRay config
 
         Returns:
@@ -204,10 +176,8 @@ class ObjectDispersion:
             t60 = modal_data['t60s'][mode_idx]
 
             # Get gains for this mode
-            if mode_idx < len(modal_data['gains']):
-                gains = modal_data['gains'][mode_idx]
-            else:
-                gains = np.ones(n_vertices) * 0.1
+            for vertex_idx in range(n_vertices):
+                gains = modal_data['gains'][vertex_idx][mode_idx]
 
             # Compute mode shape from gains
             mode_shape = self._compute_mode_shape(gains, vertices, normals)
@@ -245,27 +215,18 @@ class ObjectDispersion:
 
         # Compute effective radiation radius
         hull = ConvexHull(vertices)
-        radiation_radius = np.mean([
-            np.linalg.norm(v - center_of_radiation)
-            for v in vertices[hull.vertices]
-        ])
+        radiation_radius = np.mean([np.linalg.norm(v - center_of_radiation) for v in vertices[hull.vertices]])
 
         # 3. Compute frequency response using pbrAudioRay's frequency bands
-        # Use band center frequencies
-        freq_bins = np.array([
-            (band[0] + band[1]) / 2.0 for band in freq_bands
-        ])
+#        # Use linear band center frequencies
+#        freq_bins = np.array([(band[0] + band[1]) / 2.0 for band in freq_bands])
+        # Use logarithmic band center frequencies
+        freq_bins = np.array([(np.sqrt(band[0] * band[1]) for band in freq_bands])
 
-        frequency_response = self._compute_frequency_response(
-            radiators=radiators,
-            freq_bins=freq_bins
-        )
+        frequency_response = self._compute_frequency_response(radiators=radiators, freq_bins=freq_bins)
 
         # 4. Compute spatial harmonics decomposition
-        spatial_harmonics = self._compute_spatial_harmonics(
-            radiators=radiatorsiators,
-            freq_bins=freq_bins
-        )
+        spatial_harmonics = self._compute_spatial_harmonics(radiators=radiators, freq_bins=freq_bins)
 
         # 5. Normalize energies
         mode_energies = np.array(mode_energies)
@@ -291,12 +252,7 @@ class ObjectDispersion:
 
         return dispersion_pattern
 
-    def _compute_mode_shape(
-        self,
-        gains: np.ndarray,
-        vertices: np.ndarray,
-        normals: np.ndarray
-    ) -> np.ndarray:
+    def _compute_mode_shape(self, gains: np.ndarray, vertices: np.ndarray, normals: np.ndarray) -> np.ndarray:
         """
         Compute mode shape (displacement pattern) from modal gains.
 
@@ -314,14 +270,7 @@ class ObjectDispersion:
 
         return mode_shape
 
-    def _compute_mode_radiation(
-        self,
-        mode_shape: np.ndarray,
-        frequency: float,
-        vertices: np.ndarray,
-        normals: np.ndarray,
-        faces: np.ndarray
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    def _compute_mode_radiation(self, mode_shape: np.ndarray, frequency: float, vertices: np.ndarray, normals: np.ndarray, faces: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """
         Compute radiation pattern for a single mode.
 
@@ -378,11 +327,7 @@ class ObjectDispersion:
 
         return directions, strengths
 
-    def _estimate_mode_order(
-        self,
-        mode_idx: int,
-        frequency: float
-    ) -> Tuple[int, int, int]:
+    def _estimate_mode_order(self, mode_idx: int, frequency: float) -> Tuple[int, int, int]:
         """
         Estimate the mode order (l, m, n) from frequency and index.
 
@@ -392,15 +337,11 @@ class ObjectDispersion:
         # Simple heuristic: higher modes have higher orders
         l = (mode_idx // 4) + 1
         m = ((mode_idx % 4) // 2) + 1
-        n n = (mode_idx % 2) + 1
+        n = (mode_idx % 2) + 1
 
         return (l, m, n)
 
-    def _compute_frequency_response(
-        self,
-        radiators: List[ModalRadiator],
-        freq_bins: np.ndarray
-    ) -> np.ndarray:
+    def _compute_frequency_response(self, radiators: List[ModalRadiator], freq_bins: np.ndarray) -> np.ndarray:
         """
         Compute overall frequency response by combining all modal radiators.
 
@@ -426,11 +367,7 @@ class ObjectDispersion:
 
         return frequency_response
 
-    def _compute_spatial_harmonics(
-        self,
-        radiators: List[ModalRadiator],
-        freq_bins: np.ndarray
-    ) -> np.ndarray:
+    def _compute_spatial_harmonics(self, radiators: List[ModalRadiator], freq_bins: np.ndarray) -> np.ndarray:
         """
         Decompose radiation patterns into spherical harmonics.
 
@@ -447,27 +384,16 @@ class ObjectDispersion:
             frequency = freq_bins[freq_idx]
 
             # Get combined radiation pattern at this frequency
-            directions, strengths = self._get_combined_radiation(
-                radiators=radiators,
-                frequency=frequency
-            )
+            directions, strengths = self._get_combined_radiation(radiators=radiators, frequency=frequency)
 
             # Decompose into spherical harmonics
-            harmonics = self._spherical_harmonic_decomposition(
-                directions=directions,
-                strengths=strengths,
-                max_order=self.sh_max_order
-            )
+            harmonics = self._spherical_harmonic_decomposition(directions=directions, strengths=strengths, max_order=self.sh_max_order)
 
             spatial_harmonics[:, freq_idx] = harmonics
 
         return spatial_harmonics
 
-    def _get_combined_radiation(
-        self,
-        radiators: List[ModalRadiator],
-        frequency: float
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    def _get_combined_radiation(self, radiators: List[ModalRadiator], frequency: float) -> Tuple[np.ndarray, np.ndarray]:
         """
         Get combined radiation pattern from all radiators at a given frequency.
         """
@@ -495,7 +421,7 @@ class ObjectDispersion:
 
             # Interpolate radiator's pattern at our sampling directions
             for i, (az, el) in enumerate(directions):
-                pattern_strength = = radiator.get_radiation_at_direction(az, el)
+                pattern_strength = radiator.get_radiation_at_direction(az, el)
                 strengths[i] += weight * radiator.gain * pattern_strength
 
         # Normalize
@@ -505,12 +431,7 @@ class ObjectDispersion:
 
         return directions, strengths
 
-    def _spherical_harmonic_decomposition(
-        self,
-        directions: np.ndarray,
-        strengths: np.ndarray,
-        max_order: int = 4
-    ) -> np.ndarray:
+    def _spherical_harmonic_decomposition(self, directions: np.ndarray, strengths: np.ndarray, max_order: int = 4) -> np.ndarray:
         """
         Decompose a radiation pattern into spherical harmonics coefficients.
 
@@ -564,12 +485,7 @@ class ObjectDispersion:
 
         return None
 
-    def get_radiation_for_ray_tracer(
-        self,
-        dispersion: ObjectDispersionPattern,
-        frequency: float,
-        direction: np.ndarray
-    ) -> float:
+    def get_radiation_for_ray_tracer(self, dispersion: ObjectDispersionPattern, frequency: float, direction: np.ndarray) -> float:
         """
         Get radiation strength for use in the ray tracer.
 
@@ -594,21 +510,11 @@ class ObjectDispersion:
         # Interpolate at the requested direction
         from scipy.interpolate import griddata
 
-        result = griddata(
-            directions, strengths,
-            np.array([[azimuth, elevation]]),
-            method='linear',
-            fill_value=0.0
-        )
+        result = griddata(directions, strengths np.array([[azimuth, elevation]]), method='linear', fill_value=0.0)
 
         return float(result[0]) if not np.isnan(result[0]) else 0.0
 
-    def get_source_position_for_ray(
-        self,
-        dispersion: ObjectDispersionPattern,
-        sample_idx: float,
-        trajectory: TrajectoryData
-    ) -> np.ndarray:
+    def get_source_position_for_ray(self, config_obj: Any, frame_idx: float) -> np.ndarray:
         """
         Get the effective source position for ray tracing.
 
@@ -616,8 +522,14 @@ class ObjectDispersion:
         different from the geometric center, depending on which
         modes are excited.
         """
-        # Get object position at this sample
-        position = trajectory.get_position(sample_idx)
+        # Get object positions 
+        positions, rotations = _load_pose(config_obj)
+
+        # Get object position at this sample_idx
+        if config_obj.static:
+            position = positions 
+        else:
+            position = positions[frame_idx]
 
         # The effective source is the center of radiation
         # This can be offset from the geometric center based on mode shapes

@@ -51,7 +51,7 @@ class RayDispersion:
         self.frequency_bands = self.entity_manager.get('frequency_bands')
         self.n_bands = len(self.frequency_bands.get_bands())
 
-    def compute(self, obj_idx: int) -> ObjectDispersionPattern:
+    def compute(self, obj_idx: int, frame_idx: int = 0) -> ObjectDispersionPattern:
         """
         Compute dispersion pattern for an object.
         Called by AcousticEngine._add_objects.
@@ -64,7 +64,7 @@ class RayDispersion:
         """
         # Get or compute dispersion pattern
         if obj_idx not in self.dispersion_cache:
-            dispersion = self.dispersion_calculator.compute(obj_idx)
+            dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx)
             self.dispersion_cache[obj_idx] = dispersion
         else:
             dispersion = self.dispersion_cache[obj_idx]
@@ -97,7 +97,7 @@ class RayDispersion:
         """
         # Get dispersion pattern
         if obj_idx not in self.dispersion_cache:
-            dispersion = self.compute(obj_idx)
+            dispersion = self.compute(obj_idx, frame_idx)
         else:
             dispersion = self.dispersion_cache[obj_idx]
 
@@ -134,32 +134,32 @@ class RayDispersion:
 
         return directions, intensities
 
-    def get_source_positions_and_rays(self, obj_idx: int, sample_idx: float, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_source_positions_and_rays(self, obj_idx: int, frame_idx: float, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Get source positions and ray directions at object boundaries.
 
         This is the main function called by AcousticEngine to get
         the initial ray distribution for acoustic propagation.
 
-        Accounts for occluded faces from contact areas (ScoreTrack).
+        Accounts for occluded faces from OccludedVertices from SharedTextStorage.
 
         Args:
             obj_idx: Object index
-            sample_idx: Sample index
+            frame_idx: Frame index
             n_rays: Number of rays to generate
 
         Returns:
             Tuple of (source_positions, ray_directions, ray_intensities)
         """
-        # Get sample per subframe
+        # Get subframe per sample
         fps = config.system.fps
         fps_base = config.system.fps_base
         subframes = config.system.subframes
         sample_rate = config.system.sample_rate
         sfps = ( fps / fps_base ) * subframes # subframes per seconds
-        spsf = sample_rate / sfps # samples per subframe
+        sfp_sample = sfps / sample_rate # subframe per sample
 
-        frame_idx = sample_idx / spsf
+        sample_idx = frame_idx  / sfp_sample
 
         # Get dispersion pattern
         dispersion = self.compute(obj_idx)
@@ -168,19 +168,22 @@ class RayDispersion:
             if config_obj.idx == obj_idx:
                 break
 
-        # Get object position at this sample
+        # Get object position
         positions, rotations = _load_pose(config_obj)
 
         if config_obj.static:
             source_pos = positions
         else:
-            source_pos = positions[0]
+            source_pos = positions[frame_idx]
+
+        # Get object geometry
+        vertices, normals, faces = _load_mesh(config_obj, frame_idx)
 
         # Add center of radiation offset
         source_pos = source_pos + dispersion.center_of_radiation
 
-        # Get occluded faces from ScoreTrack (contact areas)
-        occluded_vertices = self._get_occluded_vertices(obj_idx, sample_idx)
+        # Get occluded faces from SharedTextStorage
+        occluded_vertices = self._get_occluded_vertices(config_obj.hash, sample_idx)
 
         # Get ray directions and intensities
         directions, intensities = self.get_initial_ray_distribution(obj_idx, sample_idx, n_rays)
@@ -200,7 +203,7 @@ class RayDispersion:
 
         return source_positions, ray_directions, ray_intensities
 
-    def _get_occluded_vertices(self, obj_idx: int, sample_idx: float) -> np.ndarray:
+    def _get_occluded_vertices(self, obj_hash: str, sample_idx: float) -> np.ndarray:
         """
         Get vertices that are occluded by contact areas.
 
@@ -217,7 +220,7 @@ class RayDispersion:
             if config_obj.idx == obj_idx:
                 break
 
-        occluded_vertices = r.read(config_obj.hash, "OccludedVertices")
+        occluded_vertices = r.read(obj_hash, "OccludedVertices")
         occluded_vertices = occluded_vertices[sample_idx] if sample_idx in occluded_vertices.keys() else []
         occluded_vertices = np.array(occluded_vertices, dtype=np.int32)
 
