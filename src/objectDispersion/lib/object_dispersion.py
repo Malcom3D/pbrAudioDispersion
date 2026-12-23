@@ -91,7 +91,7 @@ class ObjectDispersion:
             raise ValueError(f"Object {obj_idx} not found")
 
         # Get modal model parameters
-        modal_data = self self._load_modal_data(config_obj)
+        modal_data = self._load_modal_data(config_obj)
 
         # Get object geometry
         vertices, normals, faces = _load_mesh(config_obj, frame_idx)
@@ -221,7 +221,7 @@ class ObjectDispersion:
 #        # Use linear band center frequencies
 #        freq_bins = np.array([(band[0] + band[1]) / 2.0 for band in freq_bands])
         # Use logarithmic band center frequencies
-        freq_bins = np.array([(np.sqrt(band[0] * band[1]) for band in freq_bands])
+        freq_bins = np.array([(np.sqrt(band[0] * band[1])) for band in freq_bands])
 
         frequency_response = self._compute_frequency_response(radiators=radiators, freq_bins=freq_bins)
 
@@ -312,7 +312,7 @@ class ObjectDispersion:
                 r = vertices[j] - center
 
                 # Phase factor
-                phase phase = k * np.dot(r, dir_vec)
+                phase = k * np.dot(r, dir_vec)
 
                 # Amplitude from mode shape projected onto normal
                 amplitude = np.dot(mode_shape[j], normals[j])
@@ -510,7 +510,7 @@ class ObjectDispersion:
         # Interpolate at the requested direction
         from scipy.interpolate import griddata
 
-        result = griddata(directions, strengths np.array([[azimuth, elevation]]), method='linear', fill_value=0.0)
+        result = griddata(directions, strengths, np.array([[azimuth, elevation]]), method='linear', fill_value=0.0)
 
         return float(result[0]) if not np.isnan(result[0]) else 0.0
 
