@@ -47,8 +47,8 @@ class ObjectDispersion:
         self.frequency_bands = self.entity_manager.get('frequency_bands')
         self.n_bands = len(self.frequency_bands.get_bands())
 
-        # Initialize Approx2Faust for fallback
-        self.approx2faust = Approx2Faust()
+#        # Initialize Approx2Faust for fallback
+#        self.approx2faust = Approx2Faust()
 
         # Initialize spherical harmonics for radiation pattern decomposition
         self._init_spherical_harmonics()
@@ -116,23 +116,24 @@ class ObjectDispersion:
 
     def _load_modal_data(self, config_obj: Any) -> Dict[str, Any]:
         """Load modal model data from .lib file."""
-        cache_path = self.config.system.cache_path
-        obj_name = config_obj.name
+        modal_path = self.config.system.modal_path
+        lib_name = config_obj.hash
 
-        if config_obj.proxy_type is not False:
-            obj_name = f"{config_obj.name}_proxy_{config_obj.proxy_type}"
+#        if config_obj.proxy_type is not False:
+#            lib_name = f"{lib_name}_proxy_{config_obj.proxy_type}"
 
-        lib_file = f"{cache_path}/dsp/{obj_name}.lib"
+        lib_file = f"{modal_path}/{lib_name}.lib"
 
         if not os.path.exists(lib_file):
-            print(f"Warning: Modal model not found for {obj_name}, using fallback")
+            debug_print(f"Warning: Modal model not found for {obj_name}, using fallback")
             return self._create_fallback_modal_data(config_obj)
 
         return _parse_lib(lib_file)
 
+
     def _create_fallback_modal_data(self, config_obj: Any) -> Dict[str, Any]:
         """
-        Create fallback modal data using rigidBody.Approx2Faust.
+        Create fallback modal data using rigidBody PyMesh2Faust.
 
         Args:
             config_obj: Object configuration
@@ -176,8 +177,10 @@ class ObjectDispersion:
             t60 = modal_data['t60s'][mode_idx]
 
             # Get gains for this mode
+            print('_compute_dispersion gains', len(modal_data['gains']))
+            gains = np.zeros((n_vertices, 1), dtype=np.float32)
             for vertex_idx in range(n_vertices):
-                gains = modal_data['gains'][vertex_idx][mode_idx]
+                gains[vertex_idx] = modal_data['gains'][vertex_idx][mode_idx]
 
             # Compute mode shape from gains
             mode_shape = self._compute_mode_shape(gains, vertices, normals)
@@ -231,7 +234,7 @@ class ObjectDispersion:
         # 5. Normalize energies
         mode_energies = np.array(mode_energies)
         total_energy = np.sum(mode_energies)
-        if total__energy > 0:
+        if total_energy > 0:
             mode_energies /= total_energy
 
         # Create dispersion pattern
@@ -260,6 +263,8 @@ class ObjectDispersion:
         """
         n_vertices = len(vertices)
         mode_shape = np.zeros((n_vertices, 3))
+
+        print('_compute_mode_shape n_vertices', n_vertices, 'gains', gains.shape)
 
         # Gains represent displacement amplitude at each vertex
         # The direction is along the vertex normal (for bending modes)
@@ -437,7 +442,7 @@ class ObjectDispersion:
 
         Uses the real spherical harmonics basis.
         """
-        from scipy.special import sph_harm
+        from scipy.special import sph_harm_y
 
         n_harmonics = (max_order + 1) ** 2
         coefficients = np.zeros(n_harmonics)
@@ -452,7 +457,7 @@ class ObjectDispersion:
                 idx = l * (l + 1) + m
 
                 # Compute spherical harmonic values
-                Y_lm = sph_harm(m, l, azimuths, np.pi/2 - elevations)
+                Y_lm = sph_harm_y(l, m, np.pi/2 - elevations, azimuths)
 
                 # Project strength onto this harmonic
                 coefficients[idx] = np.real(np.sum(strengths * np.conj(Y_lm)))

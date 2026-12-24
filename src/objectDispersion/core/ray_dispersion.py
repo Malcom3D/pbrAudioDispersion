@@ -25,7 +25,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from pbrAudioCommon import EntityManager, SharedTextStorageReader
-from pbrAudioCommon import _load_pose
+from pbrAudioCommon import _load_pose, _load_mesh
 
 from ..lib.object_dispersion import ObjectDispersion
 from ..lib.dispersion_data import ObjectDispersionPattern
@@ -44,8 +44,8 @@ class RayDispersion:
         self.dispersion_cache: Dict[int, ObjectDispersionPattern] = {}
 
         # Get config
-        self.config = self.entity_manager.get('config')
-        self.cache_path = self.config.system.cache_path
+        config = self.entity_manager.get('config')
+        self.cache_path = config.system.cache_path
 
         # Get frequency bands
         self.frequency_bands = self.entity_manager.get('frequency_bands')
@@ -151,6 +151,8 @@ class RayDispersion:
         Returns:
             Tuple of (source_positions, ray_directions, ray_intensities)
         """
+        config = self.entity_manager.get('config')
+
         # Get subframe per sample
         fps = config.system.fps
         fps_base = config.system.fps_base
@@ -164,7 +166,7 @@ class RayDispersion:
         # Get dispersion pattern
         dispersion = self.compute(obj_idx)
 
-        for config_obj in self.config.objects:
+        for config_obj in config.objects:
             if config_obj.idx == obj_idx:
                 break
 
@@ -201,23 +203,24 @@ class RayDispersion:
         if total_intensity > 0:
             ray_intensities /= total_intensity
 
-        return source_positions, ray_directions, ray_intensities
+        return source_positions, ray_directions, ray_intensities.reshape(-1,1)
 
     def _get_occluded_vertices(self, obj_hash: str, sample_idx: float) -> np.ndarray:
         """
         Get vertices that are occluded by contact areas.
 
         Args:
-            obj_idx: Object index
+            obj_hash: Object hash
             sample_idx: Sample index
 
         Returns:
             Array of occluded vertex indices
         """
-        r = SharedTextStorageReader(self.config.storage.shared_storage.shared_path)
+        config = self.entity_manager.get('config')
+        r = SharedTextStorageReader(config.storage.shared_storage.shared_path)
 
-        for config_obj in self.config.objects:
-            if config_obj.idx == obj_idx:
+        for config_obj in config.objects:
+            if config_obj.hash == obj_hash:
                 break
 
         occluded_vertices = r.read(obj_hash, "OccludedVertices")
