@@ -125,7 +125,7 @@ class ObjectDispersion:
         lib_file = f"{modal_path}/{lib_name}.lib"
 
         if not os.path.exists(lib_file):
-            debug_print(f"Warning: Modal model not found for {obj_name}, using fallback")
+            print(f"Warning: Modal model not found for {config_obj.name}, using fallback")
             return self._create_fallback_modal_data(config_obj)
 
         return _parse_lib(lib_file)
@@ -172,18 +172,23 @@ class ObjectDispersion:
         radiators = []
         mode_energies = []
 
+        gains = np.zeros((n_vertices, n_modes), dtype=np.float32)
+        for vertex_idx in range(n_vertices):
+            gains[vertex_idx] = modal_data['gains'][vertex_idx]
+
         for mode_idx in range(n_modes):
             frequency = modal_data['frequencies'][mode_idx]
             t60 = modal_data['t60s'][mode_idx]
 
-            # Get gains for this mode
-            print('_compute_dispersion gains', len(modal_data['gains']))
-            gains = np.zeros((n_vertices, 1), dtype=np.float32)
-            for vertex_idx in range(n_vertices):
-                gains[vertex_idx] = modal_data['gains'][vertex_idx][mode_idx]
+#            # Get gains for this mode
+#            print('_compute_dispersion gains', len(modal_data['gains']))
+#            gains = np.zeros((n_vertices, 1), dtype=np.float32)
+#            for vertex_idx in range(n_vertices):
+#                gains[vertex_idx] = modal_data['gains'][vertex_idx][mode_idx]
 
             # Compute mode shape from gains
-            mode_shape = self._compute_mode_shape(gains, vertices, normals)
+            mode_gains = gains[:,mode_idx].reshape(-1,1)
+            mode_shape = self._compute_mode_shape(mode_gains, vertices, normals)
 
             # Compute radiation pattern for this mode
             radiation_pattern, radiation_strength = self._compute_mode_radiation(
@@ -262,16 +267,17 @@ class ObjectDispersion:
         The mode shape describes how the object deforms in this mode.
         """
         n_vertices = len(vertices)
-        mode_shape = np.zeros((n_vertices, 3))
+#        mode_shape = np.zeros((n_vertices, 3))
 
-        print('_compute_mode_shape n_vertices', n_vertices, 'gains', gains.shape)
+#        print('_compute_mode_shape n_vertices', n_vertices, 'gains', gains.shape)
 
         # Gains represent displacement amplitude at each vertex
         # The direction is along the vertex normal (for bending modes)
         # or radial (for breathing modes)
-        for i in range(n_vertices):
+#        for i in range(n_vertices):
             # Displacement is proportional to gain along normal direction
-            mode_shape[i] = gains[i] * normals[i]
+#            mode_shape[i] = gains[i] * normals[i]
+        mode_shape = gains * normals
 
         return mode_shape
 
