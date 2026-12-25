@@ -19,6 +19,7 @@
 import os
 import copy
 import numpy as np
+import trimesh
 from typing import Dict, List, Tuple, Optional, Any
 from dataclasses import dataclass, field
 from scipy.spatial import cKDTree
@@ -182,7 +183,7 @@ class RayDispersion:
         vertices, normals, faces = _load_mesh(config_obj, frame_idx)
 
         # Add center of radiation offset
-        source_pos = source_pos + dispersion.center_of_radiation
+#        source_pos = source_pos + dispersion.center_of_radiation
 
         # Get occluded faces from SharedTextStorage
         occluded_vertices = self._get_occluded_vertices(config_obj.hash, sample_idx)
@@ -194,17 +195,14 @@ class RayDispersion:
         valid_rays = self._filter_occluded_rays(source_pos, directions, occluded_vertices, vertices)
 
         # Apply filtering
-        source_positions = np.tile(source_pos, (len(valid_rays), 1))
+#        source_positions = np.tile(source_pos, (len(valid_rays), 1))
         ray_directions = directions[valid_rays]
         ray_intensities = intensities[valid_rays]
 
-#        # Move source outside the mesh object by dispersion's radiation_radius
         # Move source outside the mesh object
-        norm = np.linalg.norm(ray_directions, axis=1).reshape(-1,1)
-        unit_directions = ray_directions / norm
-        max_boundary_dist = max(np.linalg.norm((vertices - source_pos), axis=1))
-        source_positions = source_positions + (unit_directions * max_boundary_dist)
-#        source_positions = source_positions + (unit_directions * dispersion.radiation_radius)
+#        distance = max(np.linalg.norm(vertices - source_pos, axis=1))
+        mesh = trimesh.Trimesh(vertices=vertices, faces=faces, vertex_normals=normals)
+        source_positions = self._sources_outside_mesh(ray_directions, source_pos, mesh)
 
         # Normalize intensities again
         total_intensity = np.sum(ray_intensities)
@@ -212,6 +210,73 @@ class RayDispersion:
             ray_intensities /= total_intensity
 
         return source_positions, ray_directions, ray_intensities.reshape(-1,1)
+
+    def _sources_outside_mesh(self, ray_directions, source_position, mesh, margin=1e-3, normalize=True):
+        """
+        For each ray direction, move the source position along that direction
+        until it is outside the mesh boundary.
+
+        Parameters
+        ----------
+        ray_directions : (n_rays, 3) np.ndarray
+            Ray direction vectors.
+        source_position : (1, 3) or (3,) np.ndarray
+            Original source position.
+        mesh : trimesh.Trimesh
+            The mesh whose boundary we want to exit.
+        margin : float
+            Small offset past the last intersection so points are strictly outside.
+        normalize : bool
+            If True, ray_directions are treated as unit directions and `margin`
+            is in world units. If False, `margin` is a fraction of the
+            intersection distance (t parameter).
+
+        Returns
+        -------
+        new_positions : (n_rays, 3) np.ndarray
+            New source positions, one per ray, all outside the mesh.
+        """
+        ray_directions = np.asarray(ray_directions, dtype=np.float64)
+        source_position = np.asarray(source_position, dtype=np.float64).reshape(3)
+
+        if normalize:
+            ray_directions = ray_directions / np.linalg.norm(ray_directions, axis=1, keepdims=True)
+
+        n_rays = ray_directions.shape[0]
+
+        # Broadcast the origin to (n_rays, 3)
+        origins = np.broadcast_to(source_position, (n_rays, 3)).copy()
+
+        # ray.intersects_location returns (locations, index_ray, index_tri)
+        locations, index_ray, _ = mesh.ray.intersects_location(
+            ray_origins=origins,
+            ray_directions=ray_directions,
+            multiple_hits=True,
+        )
+
+        # Compute the parameter t = dot(loc - origin, dir) for each hit.
+        # Since directions are normalized (when normalize=True), t is the
+        # distance along the ray.
+        new_positions = origins.copy()
+
+        if len(index_ray) > 0:
+            hit_origins = origins[index_ray]
+            hit_dirs = ray_directions[index_ray]
+            deltas = locations - hit_origins
+            t_vals = np.einsum("ij,ij->i", deltas, hit_dirs)
+
+            # Find the maximum t per ray (the farthest exit point)
+            t_max = np.zeros(n_rays)
+            np.maximum.at(t_max, index_ray, t_vals)
+
+            # Move each origin past the farthest intersection
+            if normalize:
+                new_positions = origins + ray_directions * (t_max[:, None] + margin)
+            else:
+                # margin is a fraction of t_max
+                new_positions = origins + ray_directions * (t_max[:, None] * (1.0 + margin))
+
+        return new_positions
 
     def _get_occluded_vertices(self, obj_hash: str, sample_idx: float) -> np.ndarray:
         """
