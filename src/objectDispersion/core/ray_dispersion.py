@@ -202,7 +202,7 @@ class RayDispersion:
         # Move source outside the mesh object
         norm = np.linalg.norm(ray_directions, axis=1).reshape(-1,1)
         unit_directions = ray_directions / norm
-        boundary_dist = np.linalg.norm((vertices - source_positions), axis=1)
+        max_boundary_dist = max(np.linalg.norm((vertices - source_pos), axis=1))
         source_positions = source_positions + (unit_directions * max_boundary_dist)
 #        source_positions = source_positions + (unit_directions * dispersion.radiation_radius)
 
