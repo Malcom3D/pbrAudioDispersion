@@ -73,7 +73,7 @@ class ObjectDispersion:
         self.sample_azimuths = np.arctan2(radius * np.sin(theta), radius * np.cos(theta))
         self.sample_elevations = np.arcsin(z)
 
-    def compute(self, obj_idx: int, n_rays: int = 64) -> ObjectDispersionPattern:
+    def compute(self, obj_idx: int, frame_idx: int, n_rays: int = 64) -> ObjectDispersionPattern:
         """
         Compute dispersion pattern for an object.
 
@@ -104,6 +104,9 @@ class ObjectDispersion:
 
         # Get object position
         positions, rotations = _load_pose(config_obj)
+
+        if not config_obj.static:
+            positions = positions[frame_idx]
 
         # Compute local vertices
         vertices = _world_to_local(vertices, positions, rotations)

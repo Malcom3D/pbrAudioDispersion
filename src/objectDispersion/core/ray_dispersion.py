@@ -52,7 +52,7 @@ class RayDispersion:
         self.frequency_bands = self.entity_manager.get('frequency_bands')
         self.n_bands = len(self.frequency_bands.get_bands())
 
-    def compute(self, obj_idx: int, frame_idx: int = 0) -> ObjectDispersionPattern:
+    def compute(self, obj_idx: int, frame_idx: int = 0, n_rays = 64) -> ObjectDispersionPattern:
         """
         Compute dispersion pattern for an object.
         Called by AcousticEngine._add_objects.
@@ -71,10 +71,10 @@ class RayDispersion:
                 self.dispersion = dispersion_patterns[dispersion_idx]
                 break
             else:
-                self.dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx)
+                self.dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx, n_rays)
                 _ = self.entity_manager.register('dispersion_patterns', self.dispersion)
 
-    def get_source_positions_and_rays(self, obj_idx: int, frame_idx: float, bands_idx: int, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_source_positions_and_rays(self, obj_idx: int, frame_idx: int, bands_idx: int, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Get source positions and ray directions at object boundaries.
 
@@ -105,7 +105,7 @@ class RayDispersion:
 
         # Get dispersion pattern
         if self.dispersion is None:
-            self.dispersion = self.compute(obj_idx)
+            self.dispersion = self.compute(obj_idx, frame_idx, n_rays)
 
         for config_obj in config.objects:
             if config_obj.idx == obj_idx:
@@ -120,7 +120,6 @@ class RayDispersion:
             source_pos = positions[frame_idx]
 
         # Get rays data
-        
         obj_center = self.dispersion.mesh_center
         source_positions = self.dispersion.origins
         ray_directions = self.dispersion.ray_directions
