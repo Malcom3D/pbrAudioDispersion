@@ -345,12 +345,7 @@ class ObjectDispersion:
             Q = 2 * np.pi * f0 * radiator.t60 / (3 * np.log(10))
             weight = 1.0 / (1.0 + ((frequency - f0) / (f0 / (2 * Q))) ** 2)
 
-            strengths = radiator.get_radiation_at_direction(
-                ray_origins=self.ray_origins,
-                ray_directions=self.ray_directions,
-                mesh_center=self.mesh_center,
-                sound_speed=sound_speed
-            )
+            strengths = radiator.get_radiation_at_direction(ray_origins=self.ray_origins, ray_directions=self.ray_directions, mesh_center=self.mesh_center, sound_speed=sound_speed)
             total += weight * radiator.gain * strengths
 
         # Normalize to [0, 1]
@@ -531,7 +526,7 @@ class ObjectDispersion:
 
             # Interpolate radiator's pattern at our sampling directions
             for i, (az, el) in enumerate(directions):
-                pattern_strength = radiator.get_radiation_at_direction(az, el)
+                pattern_strength = radiator.get_init_radiation_at_direction(az, el)
                 strengths[i] += weight * radiator.gain * pattern_strength
 
         # Normalize

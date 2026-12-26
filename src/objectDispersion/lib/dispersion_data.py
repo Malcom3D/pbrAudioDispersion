@@ -40,6 +40,21 @@ class ModalRadiator:
     
     # Frequency-dependent directivity
     directivity_center: float  # Hz - frequency of maximum directivity
+
+    def get_init_radiation_at_direction(self, azimuth: float, elevation: float) -> float:
+        """
+        Get radiation strength for a specific direction using interpolation.
+        """
+        from scipy.interpolate import griddata
+
+        points = self.radiation_pattern
+        values = self.radiation_strength
+
+        # Interpolate at the requested direction
+        result = griddata(points, values, np.array([[azimuth, elevation]]),
+                         method='linear', fill_value=0.0)
+
+        return float(result[0])
     
     def get_radiation_at_direction(self, ray_origins: np.ndarray, ray_directions: np.ndarray, mesh_center: np.ndarray, sound_speed: float) -> np.ndarray:
         """
