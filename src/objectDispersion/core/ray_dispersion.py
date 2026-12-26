@@ -77,12 +77,14 @@ class RayDispersion:
         for dispersion_idx in dispersion_patterns.keys():
             if dispersion_patterns[dispersion_idx].obj_idx == obj_idx:
                 self.dispersion = dispersion_patterns[dispersion_idx]
+                debug_print('Dispersion_patterns found in EntityManager')
                 return
             self.dispersion = None
 
         
         self.dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx, n_rays)
         _ = self.entity_manager.register('dispersion_patterns', self.dispersion)
+        debug_print('Dispersion_patterns builded')
 
     def get_source_positions_and_rays(self, obj_idx: int, frame_idx: int, bands_idx: int, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -140,8 +142,6 @@ class RayDispersion:
         sound_speed = config.acoustic_domain.acoustic_shader.sound_speed
         ray_origins, ray_directions, ray_intensities = self.dispersion_calculator.get_initial_rays(self.dispersion, source_pos, source_rot, sound_speed, bands_idx)
 
-        debug_print('get_initial_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
-
         # Get object geometry
         vertices, normals, faces = _load_mesh(config_obj, frame_idx)
 
@@ -155,8 +155,6 @@ class RayDispersion:
         ray_origins = ray_origins[valid_rays]
         ray_directions = ray_directions[valid_rays]
         ray_intensities = ray_intensities[valid_rays]
-
-        debug_print('filter occlusion', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
 
         return ray_origins, ray_directions, ray_intensities
 

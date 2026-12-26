@@ -133,7 +133,7 @@ class ObjectDispersionPattern:
     obj_name: str
     n_modes: int
     n_vertices: int
-    
+
     # Modal radiators
     radiators: List[ModalRadiator]
     
@@ -151,7 +151,12 @@ class ObjectDispersionPattern:
     # Energy distribution
     energy_per_mode: np.ndarray  # Shape (n_modes,)
     total_radiated_energy: float
-    
+
+    # Cached rays data
+    mesh_center: np.ndarray = None
+    ray_origins: np.ndarray = None
+    ray_directions: np.ndarray = None
+
     def get_radiation_pattern(self, frequency: float) -> Tuple[np.ndarray, np.ndarray]:
         """
         Get radiation pattern at a specific frequency.

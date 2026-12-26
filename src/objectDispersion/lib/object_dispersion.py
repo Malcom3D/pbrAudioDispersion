@@ -41,7 +41,6 @@ class ObjectDispersion:
     mesh_center: np.ndarray = None
     ray_origins: np.ndarray = None
     ray_directions: np.ndarray = None
-    ray_intensities: np.ndarray = None
 
     def __post_init__(self):
         self.config = self.entity_manager.get('config')
@@ -113,7 +112,7 @@ class ObjectDispersion:
 
         # Rebuild vertex_normals
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True, validate=True)
-        normals = mesh.vertex_normals
+        mesh.fix_normals()
 
         # Compute acoustic wavefront from simplified mesh for ray origins/directions
         mesh = mesh.apply_scale(1.01)
@@ -121,6 +120,9 @@ class ObjectDispersion:
         if mesh.faces.shape[0] < n_rays:
             iterations = np.ceil(np.log(n_rays / faces.shape[0]) / np.log(4))
             mesh = mesh.subdivide(iterations=iterations)
+
+        mesh.fix_normals()
+        mesh = mesh.process(validate=True)
 
         self.mesh_center = mesh.centroid
         self.ray_origins = mesh.triangles_center
@@ -286,12 +288,21 @@ class ObjectDispersion:
             frequency_bins=freq_bins,
             spatial_harmonics=spatial_harmonics,
             energy_per_mode=mode_energies,
-            total_radiated_energy=total_energy
+            total_radiated_energy=total_energy,
+            mesh_center=self.mesh_center,
+            ray_origins=self.ray_origins,
+            ray_directions=self.ray_directions
         )
 
         return dispersion_pattern
 
     def get_initial_rays(self, dispersion: ObjectDispersionPattern, position: np.ndarray, rotation: np.ndarray, sound_speed: float, bands_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Get rays data
+        if self.mesh_center is None or self.ray_origins is None or self.ray_directions is None:
+            self.mesh_center = dispersion.mesh_center
+            self.ray_origins = dispersion.ray_origins
+            self.ray_directions = dispersion.ray_directions
+        
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()[bands_idx]
 
