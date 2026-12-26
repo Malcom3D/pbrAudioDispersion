@@ -18,13 +18,14 @@
 
 import os
 import numpy as np
+import trimesh
 from typing import Dict, List, Tuple, Optional, Any
 from dataclasses import dataclass, field
 from scipy.spatial import ConvexHull
 from scipy.spatial import cKDTree
 
 from pbrAudioCommon import EntityManager
-from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose
+from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix
 
 from .dispersion_data import ObjectDispersionPattern, ModalRadiator
 
@@ -37,6 +38,10 @@ class ObjectDispersion:
     Adapted to work with pbrAudioRay's AcousticEngine.
     """
     entity_manager: EntityManager
+    mesh_center: np.ndarray = None
+    ray_origins: np.ndarray = None
+    ray_directions: np.ndarray = None
+    ray_intensities: np.ndarray = None
 
     def __post_init__(self):
         self.config = self.entity_manager.get('config')
@@ -68,12 +73,13 @@ class ObjectDispersion:
         self.sample_azimuths = np.arctan2(radius * np.sin(theta), radius * np.cos(theta))
         self.sample_elevations = np.arcsin(z)
 
-    def compute(self, obj_idx: int, frame_idx: int = 0) -> ObjectDispersionPattern:
+    def compute(self, obj_idx: int, n_rays: int = 64) -> ObjectDispersionPattern:
         """
         Compute dispersion pattern for an object.
 
         Args:
             obj_idx: Object index
+            n_rays:
 
         Returns:
             ObjectDispersionPattern containing all dispersion information
@@ -94,7 +100,35 @@ class ObjectDispersion:
         modal_data = self._load_modal_data(config_obj)
 
         # Get object geometry
-        vertices, normals, faces = _load_mesh(config_obj, frame_idx)
+        vertices, normals, faces = _load_mesh(config_obj, 0)
+
+        # Get object position
+        positions, rotations = _load_pose(config_obj)
+
+        # Compute local vertices
+        vertices = _world_to_local(vertices, positions, rotations)
+
+        # Rebuild vertex_normals
+        mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True, validate=True)
+        normals = mesh.vertex_normals
+
+        # Compute acoustic wavefront from simplified mesh for ray origins/directions
+        mesh = mesh.apply_scale(1.01)
+
+        if mesh.faces.shape[0] < n_rays:
+            iterations = np.ceil(np.log(n_rays / faces.shape[0]) / np.log(4))
+            mesh = mesh.subdivide(iterations=iterations)
+
+        self.mesh_center = mesh.centroid
+        self.ray_origins = mesh.triangles_center
+        self.ray_directions = mesh.face_normals
+
+        if mesh.faces.shape[0] > n_rays:
+            n_ids = mesh.faces.shape[0] - 1
+            faces_ids = np.linspace(0, n_ids, n_ids, dtype=np.int32)
+            sel_faces_ids = np.random.choice(faces_ids, size=n_rays, replace=False)
+            self.ray_origins = mesh.triangles_center[sel_faces_ids]
+            self.ray_directions = mesh.face_normals[sel_faces_ids]
 
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()
@@ -180,12 +214,6 @@ class ObjectDispersion:
             frequency = modal_data['frequencies'][mode_idx]
             t60 = modal_data['t60s'][mode_idx]
 
-#            # Get gains for this mode
-#            print('_compute_dispersion gains', len(modal_data['gains']))
-#            gains = np.zeros((n_vertices, 1), dtype=np.float32)
-#            for vertex_idx in range(n_vertices):
-#                gains[vertex_idx] = modal_data['gains'][vertex_idx][mode_idx]
-
             # Compute mode shape from gains
             mode_gains = gains[:,mode_idx].reshape(-1,1)
             mode_shape = self._compute_mode_shape(mode_gains, vertices, normals)
@@ -260,6 +288,75 @@ class ObjectDispersion:
 
         return dispersion_pattern
 
+    def get_initial_rays(self, position: np.ndarray, rotation: np.ndarray, sound_speed: float, bands_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Get frequency bands from pbrAudioRay config
+        freq_bands = self.frequency_bands.get_bands()[bands_idx]
+
+        # Use logarithmic band center frequencies
+        frequency = np.sqrt(freq_bands[0] * freq_bands[1])
+
+        # Get rays intensity
+        ray_intensities = self._get_rays_radiation(frequency, sound_speed)
+
+        # Rigid transform rays data by position and rotation
+        ray_origins, ray_directions = self._transform_rays(position, rotation)
+
+        return ray_origins, ray_directions, ray_intensities
+
+    def _transform_rays(self, position: np.ndarray, rotation: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """
+        position: (3,) world-space translation
+        rotation: (3,) rotation in radians (rx, ry, rz)
+        """
+        Rigidly transform local-space rays into world space.
+
+        world_origin    = R @ local_origin    + position
+        world_direction = R @ local_direction          (no translation)
+
+        Directions are re-normalized after rotation to guard against
+        accumulated floating-point drift.
+        """
+        R = _euler_to_rotation_matrix(*rotation)
+
+        # Row-vector form: (n,3) @ (3,3) == (R @ v.T).T
+        world_origins = self.ray_origins @ R.T + position
+        world_directions = self.ray_directions @ R.T
+
+        # Re-normalize directions (rotation preserves length, but be safe)
+        norms = np.linalg.norm(world_directions, axis=1, keepdims=True)
+        norms = np.where(norms > 0, norms, 1.0)
+        world_directions = world_directions / norms
+
+        return world_origins, world_directions
+
+    def _get_rays_radiation(self, frequency: float, sound_speed: float) -> np.ndarray:
+        """
+        Get radiation strength per ray at a given frequency.
+        Returns shape (n_rays,).
+        """
+        n_rays = self.ray_origins.shape[0]
+        total = np.zeros(n_rays)
+
+        for radiator in self.dispersion.radiators:
+            # Frequency weight (Lorentzian)
+            f0 = radiator.frequency
+            Q = 2 * np.pi * f0 * radiator.t60 / (3 * np.log(10))
+            weight = 1.0 / (1.0 + ((frequency - f0) / (f0 / (2 * Q))) ** 2)
+
+            strengths = radiator.get_radiation_at_direction(
+                ray_origins=self.ray_origins,
+                ray_directions=self.ray_directions,
+                mesh_center=self.mesh_center,
+                sound_speed=sound_speed
+            )
+            total += weight * radiator.gain * strengths
+
+        # Normalize to [0, 1]
+        max_total = np.max(np.abs(total))
+        if max_total > 0:
+            total /= max_total
+        return total
+        
     def _compute_mode_shape(self, gains: np.ndarray, vertices: np.ndarray, normals: np.ndarray) -> np.ndarray:
         """
         Compute mode shape (displacement pattern) from modal gains.
@@ -495,56 +592,3 @@ class ObjectDispersion:
                 return pickle.load(f)
 
         return None
-
-    def get_radiation_for_ray_tracer(self, dispersion: ObjectDispersionPattern, frequency: float, direction: np.ndarray) -> float:
-        """
-        Get radiation strength for use in the ray tracer.
-
-        This is the key bridge function - it tells the ray tracer
-        how much energy is radiated in a specific direction at a specific frequency.
-
-        Args:
-            dispersion: The object's dispersion pattern
-            frequency: Frequency of interest (Hz)
-            direction: Direction vector (3,) from object to listener
-
-        Returns:
-            Radiation strength (0-1) for this direction/frequency
-        """
-        # Convert direction to spherical coordinates
-        azimuth = np.arctan2(direction[1], direction[0])
-        elevation = np.arcsin(direction[2] / np.linalg.norm(direction))
-
-        # Get radiation pattern at this frequency
-        directions, strengths = dispersion.get_radiation_pattern(frequency)
-
-        # Interpolate at the requested direction
-        from scipy.interpolate import griddata
-
-        result = griddata(directions, strengths, np.array([[azimuth, elevation]]), method='linear', fill_value=0.0)
-
-        return float(result[0]) if not np.isnan(result[0]) else 0.0
-
-    def get_source_position_for_ray(self, config_obj: Any, frame_idx: float) -> np.ndarray:
-        """
-        Get the effective source position for ray tracing.
-
-        For complex objects, the effective source position may be
-        different from the geometric center, depending on which
-        modes are excited.
-        """
-        # Get object positions 
-        positions, rotations = _load_pose(config_obj)
-
-        # Get object position at this sample_idx
-        if config_obj.static:
-            position = positions 
-        else:
-            position = positions[frame_idx]
-
-        # The effective source is the center of radiation
-        # This can be offset from the geometric center based on mode shapes
-        effective_position = position + dispersion.center_of_radiation
-
-        return effective_position
-

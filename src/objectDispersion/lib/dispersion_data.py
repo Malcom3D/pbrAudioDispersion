@@ -41,21 +41,74 @@ class ModalRadiator:
     # Frequency-dependent directivity
     directivity_center: float  # Hz - frequency of maximum directivity
     
-    def get_radiation_at_direction(self, azimuth: float, elevation: float) -> float:
+    def get_radiation_at_direction(self, ray_origins: np.ndarray, ray_directions: np.ndarray, mesh_center: np.ndarray, sound_speed: float) -> np.ndarray:
         """
         Get radiation strength for a specific direction using interpolation.
+
+        Args:
+            ray_origins: Shape (n_rays, 3) - mesh centroids in world/local coords
+            ray_directions: Shape (n_rays, 3) - face normals (unit vectors)
+            mesh_center: Shape (3,) - reference center of the original mesh
+            sound_speed: float - outside medium sound speed
+
+        Returns:
+            strengths: Shape (n_rays,) - radiation strength per ray (0-1)
         """
         from scipy.interpolate import griddata
-        
-        points = self.radiation_pattern
-        values = self.radiation_strength
-        
-        # Interpolate at the requested direction
-        result = griddata(points, values, np.array([[azimuth, elevation]]), 
-                         method='linear', fill_value=0.0)
-        
-        return float(result[0])
 
+        n_rays = ray_origins.shape[0]
+
+        # Normalize ray directions to be safe
+        dirs = ray_directions / np.linalg.norm(ray_directions, axis=1, keepdims=True)
+
+        # Compute vector from mesh center to each ray origin
+        rel_positions = ray_origins - mesh_center  # (n_rays, 3)
+
+        # Convert direction vectors to spherical coordinates (azimuth, elevation)
+        azimuths = np.arctan2(dirs[:, 1], dirs[:, 0])
+        elevations = np.arcsin(np.clip(dirs[:, 2], -1.0, 1.0))
+
+        # Query the radiator's sampled radiation pattern at these directions
+        query_points = np.column_stack([azimuths, elevations])  # (n_rays, 2)
+
+        # Interpolate the radiator's radiation strength at each ray direction
+        strengths = griddata(
+            self.radiation_pattern,
+            self.radiation_strength,
+            query_points,
+            method='linear',
+            fill_value=0.0,
+        )
+
+        # Handle any NaNs from interpolation (e.g., outside convex hull)
+        strengths = np.nan_to_num(strengths, nan=0.0)
+
+        # Position-dependent phase/amplitude weighting.
+        k = 2.0 * np.pi * self.frequency / sound_speed  # wavenumber
+
+        # Projection of relative position onto radiation direction
+        projection = np.sum(rel_positions * dirs, axis=1)  # (n_rays,)
+
+        # Phase factor (real part)
+        phase_weight = np.cos(k * projection)
+
+        # Clamp to avoid sign flips dominating; use absolute or rectified
+        phase_weight = np.abs(phase_weight)
+
+        # Normalize phase_weight to [0, 1] range for stability
+        if np.max(phase_weight) > 0:
+            phase_weight = phase_weight / np.max(phase_weight)
+
+        # Combine: interpolation strength * position weighting
+        strengths = strengths * phase_weight
+
+        # Final normalization to [0, 1] per mode
+        max_s = np.max(np.abs(strengths))
+        if max_s > 0:
+            strengths = strengths / max_s
+
+        return strengths
+        
 @dataclass
 class ObjectDispersionPattern:
     """

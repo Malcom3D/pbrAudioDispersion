@@ -18,15 +18,15 @@
 
 import os
 import copy
-import numpy as np
 import trimesh
+import numpy as np
 from typing import Dict, List, Tuple, Optional, Any
 from dataclasses import dataclass, field
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from pbrAudioCommon import EntityManager, SharedTextStorageReader
-from pbrAudioCommon import _load_pose, _load_mesh
+from pbrAudioCommon import _load_pose, _load_mesh, _world_to_local
 
 from ..lib.object_dispersion import ObjectDispersion
 from ..lib.dispersion_data import ObjectDispersionPattern
@@ -39,10 +39,10 @@ class RayDispersion:
     This version is adapted to work with pbrAudioRay's AcousticEngine.
     """ 
     entity_manager: EntityManager
+    dispersion: ObjectDispersionPattern = None
 
     def __post_init__(self):
         self.dispersion_calculator = ObjectDispersion(self.entity_manager)
-        self.dispersion_cache: Dict[int, ObjectDispersionPattern] = {}
 
         # Get config
         config = self.entity_manager.get('config')
@@ -64,78 +64,17 @@ class RayDispersion:
             ObjectDispersionPattern with dispersion information
         """
         # Get or compute dispersion pattern
-        if obj_idx not in self.dispersion_cache:
-            dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx)
-            self.dispersion_cache[obj_idx] = dispersion
-        else:
-            dispersion = self.dispersion_cache[obj_idx]
+        dispersion_patterns = self.entity_manager.get('dispersion_patterns')
 
-        return dispersion
+        for dispersion_idx in dispersion_patterns.keys():
+            if dispersion_patterns[dispersion_idx].obj_idx == obj_idx:
+                self.dispersion = dispersion_patterns[dispersion_idx]
+                break
+            else:
+                self.dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx)
+                _ = self.entity_manager.register('dispersion_patterns', self.dispersion)
 
-    def get_source_radiation(self, obj_idx: int, frequency: float, direction: np.ndarray, sample_idx: float) -> float:
-        """
-        Get radiation from an object in a specific direction.
-
-        This is called by the ray tracer when initializing rays.
-        """
-        # Get or compute dispersion pattern
-        if obj_idx not in self.dispersion_cache:
-            dispersion = self.compute(obj_idx)
-        else:
-            dispersion = self.dispersion_cache[obj_idx]
-
-        # Get radiation strength
-        radiation = self.dispersion_calculator.get_radiation_for_ray_tracer(dispersion=dispersion, frequency=frequency, direction=direction)
-
-        return radiation
-
-    def get_initial_ray_distribution(self, obj_idx: int, frame_idx: float, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Get optimal ray distribution for an object based on its dispersion pattern.
-
-        Returns:
-            Tuple of (directions, intensities) for initial rays
-        """
-        # Get dispersion pattern
-        if obj_idx not in self.dispersion_cache:
-            dispersion = self.compute(obj_idx, frame_idx)
-        else:
-            dispersion = self.dispersion_cache[obj_idx]
-
-        # Generate rays weighted by radiation pattern
-        directions = np.zeros((n_rays, 3))
-        intensities = np.zeros(n_rays)
-
-        # Use importance sampling based on radiation pattern
-        for i in range(n_rays):
-            # Random direction
-            theta = np.random.uniform(0, 2 * np.pi)
-            phi = np.arccos(2 * np.random.random() - 1)
-
-            direction = np.array([
-                np.sin(phi) * np.cos(theta),
-                np.sin(phi) * np.sin(theta),
-                np.cos(phi)
-            ])
-
-            # Get radiation in this direction
-            radiation = 0.0
-            for mode_idx, radiator in enumerate(dispersion.radiators):
-                mode_radiation = dispersion.get_radiation_pattern(radiator.frequency)
-                # Simplified: use the mode's radiation pattern
-                radiation += radiator.get_radiation_at_direction(theta, phi - np.pi/2)
-
-            directions[i] = direction
-            intensities[i] = max(radiation, 0.0)
-
-        # Normalize intensities
-        total_intensity = np.sum(intensities)
-        if total_intensity > 0:
-            intensities /= total_intensity
-
-        return directions, intensities
-
-    def get_source_positions_and_rays(self, obj_idx: int, frame_idx: float, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_source_positions_and_rays(self, obj_idx: int, frame_idx: float, bands_idx: int, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Get source positions and ray directions at object boundaries.
 
@@ -162,10 +101,11 @@ class RayDispersion:
         sfps = ( fps / fps_base ) * subframes # subframes per seconds
         sfp_sample = sfps / sample_rate # subframe per sample
 
-        sample_idx = frame_idx  / sfp_sample
+        sample_idx = int(frame_idx  / sfp_sample)
 
         # Get dispersion pattern
-        dispersion = self.compute(obj_idx)
+        if self.dispersion is None:
+            self.dispersion = self.compute(obj_idx)
 
         for config_obj in config.objects:
             if config_obj.idx == obj_idx:
@@ -179,104 +119,31 @@ class RayDispersion:
         else:
             source_pos = positions[frame_idx]
 
+        # Get rays data
+        
+        obj_center = self.dispersion.mesh_center
+        source_positions = self.dispersion.origins
+        ray_directions = self.dispersion.ray_directions
+
+        # Rigid trasform source_positions and ray_directions to match positions, rotations
+        sound_speed = config.acoustic_domain.sound_speed
+        ray_origins, ray_directions, ray_intensities = self.dispersion.get_initial_rays(position, rotation, sound_speed, bands_idx)
+
         # Get object geometry
         vertices, normals, faces = _load_mesh(config_obj, frame_idx)
-
-        # Add center of radiation offset
-#        source_pos = source_pos + dispersion.center_of_radiation
 
         # Get occluded faces from SharedTextStorage
         occluded_vertices = self._get_occluded_vertices(config_obj.hash, sample_idx)
 
-        # Get ray directions and intensities
-        directions, intensities = self.get_initial_ray_distribution(obj_idx, sample_idx, n_rays)
-
         # Filter rays that would be occluded by contact areas
-        valid_rays = self._filter_occluded_rays(source_pos, directions, occluded_vertices, vertices)
+        valid_rays = self._filter_occluded_rays(source_pos, ray_origins, ray_directions, occluded_vertices, vertices)
 
         # Apply filtering
-#        source_positions = np.tile(source_pos, (len(valid_rays), 1))
+        ray_origins = ray_origins[valid_rays]
         ray_directions = directions[valid_rays]
         ray_intensities = intensities[valid_rays]
 
-        # Move source outside the mesh object
-#        distance = max(np.linalg.norm(vertices - source_pos, axis=1))
-        mesh = trimesh.Trimesh(vertices=vertices, faces=faces, vertex_normals=normals)
-        source_positions = self._sources_outside_mesh(ray_directions, source_pos, mesh)
-
-        # Normalize intensities again
-        total_intensity = np.sum(ray_intensities)
-        if total_intensity > 0:
-            ray_intensities /= total_intensity
-
-        return source_positions, ray_directions, ray_intensities.reshape(-1,1)
-
-    def _sources_outside_mesh(self, ray_directions, source_position, mesh, margin=1e-3, normalize=True):
-        """
-        For each ray direction, move the source position along that direction
-        until it is outside the mesh boundary.
-
-        Parameters
-        ----------
-        ray_directions : (n_rays, 3) np.ndarray
-            Ray direction vectors.
-        source_position : (1, 3) or (3,) np.ndarray
-            Original source position.
-        mesh : trimesh.Trimesh
-            The mesh whose boundary we want to exit.
-        margin : float
-            Small offset past the last intersection so points are strictly outside.
-        normalize : bool
-            If True, ray_directions are treated as unit directions and `margin`
-            is in world units. If False, `margin` is a fraction of the
-            intersection distance (t parameter).
-
-        Returns
-        -------
-        new_positions : (n_rays, 3) np.ndarray
-            New source positions, one per ray, all outside the mesh.
-        """
-        ray_directions = np.asarray(ray_directions, dtype=np.float64)
-        source_position = np.asarray(source_position, dtype=np.float64).reshape(3)
-
-        if normalize:
-            ray_directions = ray_directions / np.linalg.norm(ray_directions, axis=1, keepdims=True)
-
-        n_rays = ray_directions.shape[0]
-
-        # Broadcast the origin to (n_rays, 3)
-        origins = np.broadcast_to(source_position, (n_rays, 3)).copy()
-
-        # ray.intersects_location returns (locations, index_ray, index_tri)
-        locations, index_ray, _ = mesh.ray.intersects_location(
-            ray_origins=origins,
-            ray_directions=ray_directions,
-            multiple_hits=True,
-        )
-
-        # Compute the parameter t = dot(loc - origin, dir) for each hit.
-        # Since directions are normalized (when normalize=True), t is the
-        # distance along the ray.
-        new_positions = origins.copy()
-
-        if len(index_ray) > 0:
-            hit_origins = origins[index_ray]
-            hit_dirs = ray_directions[index_ray]
-            deltas = locations - hit_origins
-            t_vals = np.einsum("ij,ij->i", deltas, hit_dirs)
-
-            # Find the maximum t per ray (the farthest exit point)
-            t_max = np.zeros(n_rays)
-            np.maximum.at(t_max, index_ray, t_vals)
-
-            # Move each origin past the farthest intersection
-            if normalize:
-                new_positions = origins + ray_directions * (t_max[:, None] + margin)
-            else:
-                # margin is a fraction of t_max
-                new_positions = origins + ray_directions * (t_max[:, None] * (1.0 + margin))
-
-        return new_positions
+        return ray_origins, ray_directions, ray_intensities
 
     def _get_occluded_vertices(self, obj_hash: str, sample_idx: float) -> np.ndarray:
         """
@@ -302,51 +169,77 @@ class RayDispersion:
 
         return occluded_vertices
 
-
-    def _filter_occluded_rays(self, source_pos: np.ndarray, directions: np.ndarray, occluded_vertices: np.ndarray, vertices: np.ndarray) -> np.ndarray:
+    def _filter_occluded_rays(self, source_pos: np.ndarray, ray_origins: np.ndarray, ray_directions: np.ndarray, occluded_vertices: np.ndarray, vertices: np.ndarray) -> np.ndarray:
         """
         Filter rays that would be occluded by contact areas.
 
         Args:
-            source_pos: Source position
-            directions: Ray directions
+            source_pos: Mesh center position (reference point for occlusion geometry)
+            ray_origins: Ray origins, shape (n_rays, 3) — mesh face centroids
+            ray_directions: Ray directions, shape (n_rays, 3) — face normals
             occluded_vertices: Indices of occluded vertices
             vertices: Object vertex positions
 
         Returns:
-            Boolean mask of valid rays
+            Boolean mask of valid rays (True = valid, False = occluded)
         """
-        if len(occluded_vertices) == 0:
-            # No occlusion, all rays are valid
-            return np.ones(len(directions), dtype=bool)
+        n_rays = len(ray_origins)
 
-        # For each occluded vertex, compute its direction from source
-        occluded_directions = []
+        if len(occluded_vertices) == 0:
+            return np.ones(n_rays, dtype=bool)
+
+        # Gather the positions of occluded vertices
+        occluded_positions = []
         for v_idx in occluded_vertices:
             if v_idx < len(vertices):
-                v_dir = vertices[v_idx] - source_pos
-                v_dir = v_dir / np.linalg.norm(v_dir)
-                occluded_directions.append(v_dir)
+                occluded_positions.append(vertices[v_idx])
 
-        if len(occluded_directions) == 0:
-            return np.ones(len(directions), dtype=bool)
+        if len(occluded_positions) == 0:
+            return np.ones(n_rays, dtype=bool)
 
-        occluded_directions = np.array(occluded_directions)
+        occluded_positions = np.asarray(occluded_positions)  # (n_occluded, 3)
 
-        # Check each ray direction against occluded directions
-        valid_rays = np.ones(len(directions), dtype=bool)
+        # Vector from source (mesh center) to each occluded vertex
+        occ_vecs = occluded_positions - source_pos          # (n_occluded, 3)
+        occ_dist = np.linalg.norm(occ_vecs, axis=1)
+        # Avoid division by zero for vertices at the source
+        valid_occ = occ_dist > 1e-12
+        occ_vecs = occ_vecs[valid_occ]
+        occ_dist = occ_dist[valid_occ]
 
-        for i, direction in enumerate(directions):
-            # Check if this direction is close to any occluded direction
-            for occluded_dir in occluded_directions:
-                # Compute angular distance
-                cos_angle = np.dot(direction, occluded_dir)
-                cos_angle = np.clip(cos_angle, -1.0, 1.0)
-                angle = np.arccos(cos_angle)
+        if len(occ_vecs) == 0:
+            return np.ones(n_rays, dtype=bool)
 
-                # If angle is small, this ray is occluded
-                if angle < np.pi / 6:  # 30 degree cone of occlusion
-                    valid_rays[i] = False
-                    break
+        occ_dirs = occ_vecs / occ_dist[:, None]             # unit directions
+        # Occlusion cone half-angle: 30 degrees
+        cos_threshold = np.cos(np.pi / 6.0)
 
-        return valid_rays
+        # Normalize ray directions
+        ray_norms = np.linalg.norm(ray_directions, axis=1)
+        safe_norms = np.where(ray_norms > 1e-12, ray_norms, 1.0)
+        ray_dirs = ray_directions / safe_norms[:, None]
+
+        # Vector from source to each ray origin
+        origin_vecs = ray_origins - source_pos              # (n_rays, 3)
+        origin_dist = np.linalg.norm(origin_vecs, axis=1)
+        safe_origin_dist = np.where(origin_dist > 1e-12, origin_dist, 1.0)
+        origin_dirs = origin_vecs / safe_origin_dist[:, None]
+
+        # A ray is occluded if:
+        # 1) Its origin lies inside the occlusion cone from the source, OR
+        # 2) Its direction points into the occlusion cone (for origins near the source)
+        #
+        # Cosine similarity between each ray-origin direction and each occlusion direction
+        cos_origin_occ = origin_dirs @ occ_dirs.T           # (n_rays, n_occluded)
+        origin_occluded = np.any(cos_origin_occ >= cos_threshold, axis=1)
+
+        # Cosine similarity between each ray direction and each occlusion direction
+        cos_ray_occ = ray_dirs @ occ_dirs.T                 # (n_rays, n_occluded)
+        dir_occluded = np.any(cos_ray_occ >= cos_threshold, axis=1)
+
+        # Origin near the source: direction test is meaningful;
+        # Origin far from source: rely on origin-position test.
+        near_source = origin_dist < np.mean(occ_dist) * 0.5
+        occluded = np.where(near_source, dir_occluded, origin_occluded)
+
+        return ~occluded
