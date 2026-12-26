@@ -63,16 +63,19 @@ class RayDispersion:
         Returns:
             ObjectDispersionPattern with dispersion information
         """
+        if self.dispersion is not None:
+            return
+
         # Get or compute dispersion pattern
         dispersion_patterns = self.entity_manager.get('dispersion_patterns')
 
         for dispersion_idx in dispersion_patterns.keys():
             if dispersion_patterns[dispersion_idx].obj_idx == obj_idx:
                 self.dispersion = dispersion_patterns[dispersion_idx]
-                break
-            else:
-                self.dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx, n_rays)
-                _ = self.entity_manager.register('dispersion_patterns', self.dispersion)
+                return
+
+        self.dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx, n_rays)
+        _ = self.entity_manager.register('dispersion_patterns', self.dispersion)
 
     def get_source_positions_and_rays(self, obj_idx: int, frame_idx: int, bands_idx: int, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
