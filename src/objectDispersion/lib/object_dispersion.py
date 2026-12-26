@@ -307,7 +307,6 @@ class ObjectDispersion:
         """
         position: (3,) world-space translation
         rotation: (3,) rotation in radians (rx, ry, rz)
-        """
         Rigidly transform local-space rays into world space.
 
         world_origin    = R @ local_origin    + position
