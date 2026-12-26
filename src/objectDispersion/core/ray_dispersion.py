@@ -27,6 +27,7 @@ from scipy.spatial.transform import Rotation
 
 from pbrAudioCommon import EntityManager, SharedTextStorageReader
 from pbrAudioCommon import _load_pose, _load_mesh, _world_to_local
+from pbrAudioCommon import debug_print, set_debug, set_debug_prefix
 
 from ..lib.object_dispersion import ObjectDispersion
 from ..lib.dispersion_data import ObjectDispersionPattern
@@ -42,11 +43,15 @@ class RayDispersion:
     dispersion: ObjectDispersionPattern = None
 
     def __post_init__(self):
-        self.dispersion_calculator = ObjectDispersion(self.entity_manager)
-
         # Get config
         config = self.entity_manager.get('config')
         self.cache_path = config.system.cache_path
+
+        set_debug(config.system.debug)
+        set_debug_prefix(self.__class__.__name__)
+
+        # Init ObjectDispersion calculator
+        self.dispersion_calculator = ObjectDispersion(self.entity_manager)
 
         # Get frequency bands
         self.frequency_bands = self.entity_manager.get('frequency_bands')
@@ -73,7 +78,9 @@ class RayDispersion:
             if dispersion_patterns[dispersion_idx].obj_idx == obj_idx:
                 self.dispersion = dispersion_patterns[dispersion_idx]
                 return
+            self.dispersion = None
 
+        
         self.dispersion = self.dispersion_calculator.compute(obj_idx, frame_idx, n_rays)
         _ = self.entity_manager.register('dispersion_patterns', self.dispersion)
 
@@ -94,6 +101,10 @@ class RayDispersion:
         Returns:
             Tuple of (source_positions, ray_directions, ray_intensities)
         """
+        # Get dispersion pattern
+        if self.dispersion is None:
+            self.compute(obj_idx, frame_idx, n_rays)
+
         config = self.entity_manager.get('config')
 
         # Get subframe per sample
@@ -106,10 +117,6 @@ class RayDispersion:
 
         sample_idx = int(frame_idx  / sfp_sample)
 
-        # Get dispersion pattern
-        if self.dispersion is None:
-            self.dispersion = self.compute(obj_idx, frame_idx, n_rays)
-
         for config_obj in config.objects:
             if config_obj.idx == obj_idx:
                 break
@@ -119,17 +126,21 @@ class RayDispersion:
 
         if config_obj.static:
             source_pos = positions
+            source_rot = rotations
         else:
             source_pos = positions[frame_idx]
+            source_rot = rotations[frame_idx]
 
         # Get rays data
-        obj_center = self.dispersion.mesh_center
-        source_positions = self.dispersion.origins
-        ray_directions = self.dispersion.ray_directions
+        obj_center = self.dispersion_calculator.mesh_center
+        source_positions = self.dispersion_calculator.ray_origins
+        ray_directions = self.dispersion_calculator.ray_directions
 
         # Rigid trasform source_positions and ray_directions to match positions, rotations
-        sound_speed = config.acoustic_domain.sound_speed
-        ray_origins, ray_directions, ray_intensities = self.dispersion.get_initial_rays(position, rotation, sound_speed, bands_idx)
+        sound_speed = config.acoustic_domain.acoustic_shader.sound_speed
+        ray_origins, ray_directions, ray_intensities = self.dispersion_calculator.get_initial_rays(self.dispersion, source_pos, source_rot, sound_speed, bands_idx)
+
+        debug_print('get_initial_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
 
         # Get object geometry
         vertices, normals, faces = _load_mesh(config_obj, frame_idx)
@@ -142,8 +153,10 @@ class RayDispersion:
 
         # Apply filtering
         ray_origins = ray_origins[valid_rays]
-        ray_directions = directions[valid_rays]
-        ray_intensities = intensities[valid_rays]
+        ray_directions = ray_directions[valid_rays]
+        ray_intensities = ray_intensities[valid_rays]
+
+        debug_print('filter occlusion', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
 
         return ray_origins, ray_directions, ray_intensities
 
@@ -159,14 +172,14 @@ class RayDispersion:
             Array of occluded vertex indices
         """
         config = self.entity_manager.get('config')
-        r = SharedTextStorageReader(config.storage.shared_storage.shared_path)
-
         for config_obj in config.objects:
             if config_obj.hash == obj_hash:
                 break
 
+        r = SharedTextStorageReader(config.storage.shared_storage.shared_path)
+
         occluded_vertices = r.read(obj_hash, "OccludedVertices")
-        occluded_vertices = occluded_vertices[sample_idx] if sample_idx in occluded_vertices.keys() else []
+        occluded_vertices = [] if occluded_vertices is None or sample_idx not in occluded_vertices.keys() else occluded_vertices[sample_idx]
         occluded_vertices = np.array(occluded_vertices, dtype=np.int32)
 
         return occluded_vertices

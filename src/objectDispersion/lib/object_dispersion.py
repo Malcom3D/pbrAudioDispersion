@@ -291,7 +291,7 @@ class ObjectDispersion:
 
         return dispersion_pattern
 
-    def get_initial_rays(self, position: np.ndarray, rotation: np.ndarray, sound_speed: float, bands_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_initial_rays(self, dispersion: ObjectDispersionPattern, position: np.ndarray, rotation: np.ndarray, sound_speed: float, bands_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()[bands_idx]
 
@@ -299,7 +299,7 @@ class ObjectDispersion:
         frequency = np.sqrt(freq_bands[0] * freq_bands[1])
 
         # Get rays intensity
-        ray_intensities = self._get_rays_radiation(frequency, sound_speed)
+        ray_intensities = self._get_rays_radiation(dispersion, frequency, sound_speed)
 
         # Rigid transform rays data by position and rotation
         ray_origins, ray_directions = self._transform_rays(position, rotation)
@@ -318,7 +318,7 @@ class ObjectDispersion:
         Directions are re-normalized after rotation to guard against
         accumulated floating-point drift.
         """
-        R = _euler_to_rotation_matrix(*rotation)
+        R = _euler_to_rotation_matrix(rotation)
 
         # Row-vector form: (n,3) @ (3,3) == (R @ v.T).T
         world_origins = self.ray_origins @ R.T + position
@@ -331,28 +331,28 @@ class ObjectDispersion:
 
         return world_origins, world_directions
 
-    def _get_rays_radiation(self, frequency: float, sound_speed: float) -> np.ndarray:
+    def _get_rays_radiation(self, dispersion: ObjectDispersionPattern, frequency: float, sound_speed: float) -> np.ndarray:
         """
         Get radiation strength per ray at a given frequency.
         Returns shape (n_rays,).
         """
         n_rays = self.ray_origins.shape[0]
-        total = np.zeros(n_rays)
+        total_intensities = np.zeros(n_rays)
 
-        for radiator in self.dispersion.radiators:
+        for radiator in dispersion.radiators:
             # Frequency weight (Lorentzian)
             f0 = radiator.frequency
             Q = 2 * np.pi * f0 * radiator.t60 / (3 * np.log(10))
             weight = 1.0 / (1.0 + ((frequency - f0) / (f0 / (2 * Q))) ** 2)
 
             strengths = radiator.get_radiation_at_direction(ray_origins=self.ray_origins, ray_directions=self.ray_directions, mesh_center=self.mesh_center, sound_speed=sound_speed)
-            total += weight * radiator.gain * strengths
+            total_intensities += weight * radiator.gain * strengths
 
         # Normalize to [0, 1]
-        max_total = np.max(np.abs(total))
+        max_total = np.max(np.abs(total_intensities))
         if max_total > 0:
-            total /= max_total
-        return total
+            total_intensities /= max_total
+        return total_intensities.reshape(-1,1)
         
     def _compute_mode_shape(self, gains: np.ndarray, vertices: np.ndarray, normals: np.ndarray) -> np.ndarray:
         """
