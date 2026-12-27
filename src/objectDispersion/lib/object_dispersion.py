@@ -25,7 +25,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial import cKDTree
 
 from pbrAudioCommon import EntityManager
-from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix, _points_in_mesh, _any_triangle_contact, _points_are_coplanar
+from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix, _points_in_mesh, _any_triangle_contact
 
 from .dispersion_data import ObjectDispersionPattern, ModalRadiator
 
@@ -113,6 +113,9 @@ class ObjectDispersion:
         # Rebuild vertex_normals
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True, validate=True)
 
+        # Get mesh center
+        self.mesh_center = mesh.center_mass
+
         # Compute acoustic wavefront for ray origins/directions
         mesh = mesh.apply_scale(1.01)
         mesh.fix_normals()
@@ -163,7 +166,6 @@ class ObjectDispersion:
             ray_origins = mesh.triangles_center
             ray_directions = mesh.face_normals
 
-        self.mesh_center = mesh.center_mass
         self.ray_origins = np.append(ray_origins, cavities_origins)
         self.ray_directions = np.append(ray_directions, cavities_directions)
 
