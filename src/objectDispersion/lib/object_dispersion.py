@@ -25,7 +25,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial import cKDTree
 
 from pbrAudioCommon import EntityManager
-from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix
+from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix, _points_in_mesh, _any_triangle_contact, _points_are_coplanar
 
 from .dispersion_data import ObjectDispersionPattern, ModalRadiator
 
@@ -118,37 +118,54 @@ class ObjectDispersion:
         mesh.fix_normals()
         mesh.process(validate=True)
 
+        # Check for inlet/concavity
+        cavities_origins, cavities_directions = (np.array([]) for _ in range(2))
+        cavities = self._analyze_cavities_and_inlets(mesh=mesh)
+        if not len(cavities['inlets']) == 0:
+            for cavity in cavities['inlets']:
+                cavities_origin = cavity.triangles_center
+                cavities_origins = np.append(cavities_origin, cavities_origins)
+                cavities_center = np.mean(cavities_origin, axis=0)
+                cavities_direction = np.tile(cavities_center, axis=0), (cavities_origin.shape[0], 1))
+                cavities_directions = np.append(cavities_direction, cavities_directions)
+
+        n_rays = n_rays - cavities_origins.shape[0] if not cavities_origins.shape[0] == 0 else n_rays
+
+        n_tris = mesh.convex_hull.faces.shape[0]
+        n_verts = mesh.convex_hull.vertices.shape[0]
+
         # Less than n_rays
-        ray_origins = mesh.triangles_center
-        ray_directions = mesh.face_normals
-        if ray_origins.shape[0] < n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
-            ray_origins = mesh.vertices
-            ray_directions = mesh.vertex_normals
-        if ray_origins.shape[0] < n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
-            ray_origins = np.append(mesh.triangles_center, mesh.vertices)
-            ray_directions = np.append(mesh.face_normals, mesh.vertex_normals)
-        if ray_origins.shape[0] < n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
-            sampled_points, _ = trimesh.sample.sample_surface_even(mesh=mesh, count=1024)
-#            mesh = mesh.submesh([sampled_mesh[1]])[0]
-#            mesh.fix_normals()
-#            mesh.process(validate=True)
+        if n_tris < n_rays * 1/6 and n_verts < n_rays * 1/2 and n_tris + n_verts < n_rays * 1/2:
+            sampled_points, _ = trimesh.sample.sample_surface_even(mesh=mesh, count=n_rays)
             ray_origins = sampled_points
-            directions = - (ray_origins - mesh.centroids)
+            directions = - (ray_origins - mesh.centroid)
             norm = np.linalg.norm(directions, axis=1, keepdims=True)
             ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
 
-        # More than n_rays
-        if ray_origins.shape[0] > n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
+        elif n_tris < n_rays * 1/3 and n_verts < n_rays * 2/3 and n_rays * 1/2 <= n_tris + n_verts <= n_rays:
+            ray_origins = mesh.convex_hull.vertices
+            directions = - (ray_origins - mesh.centroid)
+            norm = np.linalg.norm(directions, axis=1, keepdims=True)
+            ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
+
+        # close to n_rays
+        elif n_rays < n_tris <= n_rays * 2:
+            mesh = mesh.convex_hull.simplify_quadric_decimation(face_count=n_rays/3)
+            ray_origins = np.append(mesh.triangles_center, mesh.vertices)
+            ray_directions = np.append(mesh.face_normals, mesh.vertex_normals)
+
+        # more than n_rays
+        elif n_tris > n_rays * 2:
             sampled_points, face_index = trimesh.sample.sample_surface_even(mesh=mesh, count=1024)
             mesh = mesh.submesh([face_index])[0]
             mesh.fix_normals()
             mesh.process(validate=True)
-            ray_origins = mesh.vertices
-            ray_directions = mesh.vertex_normals
+            ray_origins = mesh.triangles_center
+            ray_directions = mesh.face_normals
 
         self.mesh_center = mesh.center_mass
-        self.ray_origins = ray_origins
-        self.ray_directions = ray_directions
+        self.ray_origins = np.append(ray_origins, cavities_origins)
+        self.ray_directions = np.append(ray_directions, cavities_directions)
 
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()
@@ -201,6 +218,68 @@ class ObjectDispersion:
         py_m2f.compute(config_obj.idx)
             
         return self._load_modal_data(config_obj)
+
+    def _analyze_cavities_and_inlets(self, mesh: trimesh.Trimesh, tol: float = 1e-6):
+        """
+        Detect internal cavities and externally-open inlets in a watertight mesh.
+
+        Parameters
+        ----------
+        mesh : trimesh.Trimesh
+            Input mesh, must be watertight.
+        tol : float
+            Tolerance for judging whether intersection mesh surface lies on convex hull.
+
+        Returns
+        -------
+        dict
+            {
+                "cavities": list[trimesh.Trimesh],   # Internal cavities (intersection completely inside)
+                "inlets": list[trimesh.Trimesh],      # Externally-open inlets (intersection touches convex hull)
+                "convex_hull": trimesh.Trimesh
+            }
+        """
+        if not mesh.is_watertight:
+            raise ValueError("Input mesh must be watertight. Repair it first.")
+
+        # 1. Compute convex hull
+        hull = mesh.convex_hull
+
+        # 2. Boolean difference: convex_hull - mesh
+        # Each component represents a "gap" between mesh and convex hull.
+        # - If a gap component is inside the mesh can be an internal cavity or inlet
+        # - If a gap component's surface lies on the convex hull → it's an externally-open inlet/concavity
+        # - If a gap component is completely inside the mesh (does not touch convex hull) → it's an internal cavity
+
+        diff = trimesh.boolean.difference([hull, mesh], engine="manifold")
+
+        if diff is None or len(diff.faces) == 0:
+            return {"cavities": [], "inlets": [], "convex_hull": hull}
+
+        # 3. Split difference mesh into connected components
+        components = diff.split(only_watertight=False)
+
+        cavities = []
+        inlets = []
+
+        # Check which components is inside the original mesh
+        for component in components:
+            if len(comp.faces) == 0:
+                continue
+            is_inside = _points_in_mesh(component.vertices, mesh.vertices, mesh.faces)
+            if np.all(is_inside):
+            # check if any face of component lies the convex hull surface
+            touch_hull, _ = _any_triangle_contact(component.vertices, component.faces, hull.vertices, hull.faces)
+            if touch_hull:
+                inlets += [component]
+            else:
+                cavities += [component]
+
+        return {
+            "cavities": cavities,
+            "inlets": inlets,
+            "convex_hull": hull,
+        }
 
     def _compute_dispersion(self, config_obj: Any, modal_data: Dict[str, Any], vertices: np.ndarray, normals: np.ndarray, faces: np.ndarray, freq_bands: List[Tuple[float, float]]) -> ObjectDispersionPattern:
         """
