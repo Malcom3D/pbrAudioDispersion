@@ -129,7 +129,7 @@ class ObjectDispersion:
                 cavities_origin = cavity.triangles_center
                 cavities_origins = np.append(cavities_origin, cavities_origins)
                 cavities_center = np.mean(cavities_origin, axis=0)
-                cavities_direction = np.tile(cavities_center, axis=0), (cavities_origin.shape[0], 1))
+                cavities_direction = np.tile(cavities_center, (cavities_origin.shape[0], 1))
                 cavities_directions = np.append(cavities_direction, cavities_directions)
 
         n_rays = n_rays - cavities_origins.shape[0] if not cavities_origins.shape[0] == 0 else n_rays
