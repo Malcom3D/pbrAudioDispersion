@@ -112,28 +112,43 @@ class ObjectDispersion:
 
         # Rebuild vertex_normals
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True, validate=True)
-        mesh.fix_normals()
 
-        # Compute acoustic wavefront from simplified mesh for ray origins/directions
+        # Compute acoustic wavefront for ray origins/directions
         mesh = mesh.apply_scale(1.01)
-
-        if mesh.faces.shape[0] < n_rays:
-            iterations = np.ceil(np.log(n_rays / faces.shape[0]) / np.log(4))
-            mesh = mesh.subdivide(iterations=iterations)
-
         mesh.fix_normals()
-        mesh = mesh.process(validate=True)
+        mesh.process(validate=True)
 
-        self.mesh_center = mesh.centroid
-        self.ray_origins = mesh.triangles_center
-        self.ray_directions = mesh.face_normals
+        # Less than n_rays
+        ray_origins = mesh.triangles_center
+        ray_directions = mesh.face_normals
+        if ray_origins.shape[0] < n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
+            ray_origins = mesh.vertices
+            ray_directions = mesh.vertex_normals
+        if ray_origins.shape[0] < n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
+            ray_origins = np.append(mesh.triangles_center, mesh.vertices)
+            ray_directions = np.append(mesh.face_normals, mesh.vertex_normals)
+        if ray_origins.shape[0] < n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
+            sampled_points, _ = trimesh.sample.sample_surface_even(mesh=mesh, count=1024)
+#            mesh = mesh.submesh([sampled_mesh[1]])[0]
+#            mesh.fix_normals()
+#            mesh.process(validate=True)
+            ray_origins = sampled_points
+            directions = - (ray_origins - mesh.centroids)
+            norm = np.linalg.norm(directions, axis=1, keepdims=True)
+            ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
 
-        if mesh.faces.shape[0] > n_rays:
-            n_ids = mesh.faces.shape[0] - 1
-            faces_ids = np.linspace(0, n_ids, n_ids, dtype=np.int32)
-            sel_faces_ids = np.random.choice(faces_ids, size=n_rays, replace=False)
-            self.ray_origins = mesh.triangles_center[sel_faces_ids]
-            self.ray_directions = mesh.face_normals[sel_faces_ids]
+        # More than n_rays
+        if ray_origins.shape[0] > n_rays and not np.isclose(ray_origins.shape[0], n_rays, atol=(n_rays/10)):
+            sampled_points, face_index = trimesh.sample.sample_surface_even(mesh=mesh, count=1024)
+            mesh = mesh.submesh([face_index])[0]
+            mesh.fix_normals()
+            mesh.process(validate=True)
+            ray_origins = mesh.vertices
+            ray_directions = mesh.vertex_normals
+
+        self.mesh_center = mesh.center_mass
+        self.ray_origins = ray_origins
+        self.ray_directions = ray_directions
 
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()

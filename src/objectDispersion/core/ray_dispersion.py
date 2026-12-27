@@ -196,7 +196,7 @@ class RayDispersion:
         Returns:
             Boolean mask of valid rays (True = valid, False = occluded)
         """
-        n_rays = len(ray_origins)
+        n_rays = ray_origins.shape[0]
 
         if len(occluded_vertices) == 0:
             return np.ones(n_rays, dtype=bool)
