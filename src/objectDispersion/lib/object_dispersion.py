@@ -270,12 +270,12 @@ class ObjectDispersion:
                 continue
             is_inside = _points_in_mesh(component.vertices, mesh.vertices, mesh.faces)
             if np.all(is_inside):
-            # check if any face of component lies the convex hull surface
-            touch_hull, _ = _any_triangle_contact(component.vertices, component.faces, hull.vertices, hull.faces)
-            if touch_hull:
-                inlets += [component]
-            else:
-                cavities += [component]
+                # check if any face of component lies the convex hull surface
+                touch_hull, _ = _any_triangle_contact(component.vertices, component.faces, hull.vertices, hull.faces)
+                if touch_hull:
+                    inlets += [component]
+                else:
+                    cavities += [component]
 
         return {
             "cavities": cavities,
