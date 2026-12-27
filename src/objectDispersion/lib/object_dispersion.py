@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 
 from pbrAudioCommon import EntityManager
 from pbrAudioCommon import debug_print, set_debug, set_debug_prefix
-from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix, _points_in_mesh, _any_triangle_contact
+from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix, _points_in_mesh, _any_triangle_contact, _is_inside_wn
 
 from .dispersion_data import ObjectDispersionPattern, ModalRadiator
 
@@ -121,40 +121,47 @@ class ObjectDispersion:
         self.mesh_center = mesh.center_mass
 
         # Compute acoustic wavefront for ray origins/directions
-        mesh = mesh.apply_scale(1.01)
+        mesh = mesh.apply_scale(1.15)
         mesh.fix_normals()
         mesh.process(validate=True)
 
         # Check for inlet/concavity
-        cavities_origins, cavities_directions = (np.array([]) for _ in range(2))
+        cavities_origins, cavities_directions = (np.zeros((0,3), dtype=np.float32) for _ in range(2))
         cavities = self._analyze_cavities_and_inlets(mesh=mesh)
         if not len(cavities['inlets']) == 0:
             for cavity in cavities['inlets']:
                 cavities_origin = cavity.triangles_center
-                cavities_origins = np.append(cavities_origin, cavities_origins)
+                cavities_origins = np.append(cavities_origin, cavities_origins, axis=0)
                 cavities_center = np.mean(cavities_origin, axis=0)
-                cavities_direction = np.tile(cavities_center, (cavities_origin.shape[0], 1))
-                cavities_directions = np.append(cavities_direction, cavities_directions)
+                cavities_direction = -(cavities_origins - cavities_center)
+                cavities_directions = np.append(cavities_direction, cavities_directions, axis=0)
 
-        debug_print('Check for inlet/concavity: cavities_origins, cavities_origins.shape, 'cavities_directions', cavities_directions)
+        debug_print('Check for inlet/concavity: cavities_origins', cavities_origins.shape, 'cavities_directions', cavities_directions.shape)
 
         n_rays = n_rays - cavities_origins.shape[0] if not cavities_origins.shape[0] == 0 else n_rays
+
+#        mesh_hull = mesh.convex_hull
+#        mesh_hull = mesh_hull.apply_scale(1.05)
+#        mesh_hull.process(validate=True)
+#        n_tris = mesh_hull.faces.shape[0]
+#        n_verts = mesh_hull.vertices.shape[0]
 
         n_tris = mesh.convex_hull.faces.shape[0]
         n_verts = mesh.convex_hull.vertices.shape[0]
 
-        # Less than n_rays
+        # Less than 1/2 n_rays
         if n_tris < n_rays * 1/6 and n_verts < n_rays * 1/2 and n_tris + n_verts < n_rays * 1/2:
             sampled_points, _ = trimesh.sample.sample_surface_even(mesh=mesh, count=n_rays)
             ray_origins = sampled_points
-            directions = - (ray_origins - mesh.centroid)
+            directions = ray_origins - mesh.centroid
             norm = np.linalg.norm(directions, axis=1, keepdims=True)
             ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
             debug_print('less than 1/2 n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
+        # Less than n_rays
         elif n_tris < n_rays * 1/3 and n_verts < n_rays * 2/3 and n_rays * 1/2 <= n_tris + n_verts <= n_rays:
             ray_origins = mesh.convex_hull.vertices
-            directions = - (ray_origins - mesh.centroid)
+            directions = ray_origins - mesh.centroid
             norm = np.linalg.norm(directions, axis=1, keepdims=True)
             ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
             debug_print('less than n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
@@ -162,8 +169,8 @@ class ObjectDispersion:
         # close to n_rays
         elif n_rays < n_tris <= n_rays * 2:
             mesh = mesh.convex_hull.simplify_quadric_decimation(face_count=n_rays/3)
-            ray_origins = np.append(mesh.triangles_center, mesh.vertices)
-            ray_directions = np.append(mesh.face_normals, mesh.vertex_normals)
+            ray_origins = np.append(mesh.triangles_center, mesh.vertices, axis=0)
+            ray_directions = np.append(mesh.face_normals, mesh.vertex_normals, axis=0)
             debug_print('close to n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         # more than n_rays
@@ -176,8 +183,8 @@ class ObjectDispersion:
             ray_directions = mesh.face_normals
             debug_print('more than n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
-        self.ray_origins = np.append(ray_origins, cavities_origins)
-        self.ray_directions = np.append(ray_directions, cavities_directions)
+        self.ray_origins = np.append(ray_origins, cavities_origins, axis=0)
+        self.ray_directions = np.append(ray_directions, cavities_directions, axis=0)
 
         debug_print('Final ray data:', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
 
@@ -404,13 +411,13 @@ class ObjectDispersion:
 
         return dispersion_pattern
 
-    def get_initial_rays(self, dispersion: ObjectDispersionPattern, position: np.ndarray, rotation: np.ndarray, sound_speed: float, bands_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_initial_rays(self, dispersion: ObjectDispersionPattern, listener_position: np.ndarray, position: np.ndarray, rotation: np.ndarray, sound_speed: float, bands_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         # Get rays data
-        debug_print('get_initial_rays', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
         if self.mesh_center is None or self.ray_origins is None or self.ray_directions is None:
             self.mesh_center = dispersion.mesh_center
             self.ray_origins = dispersion.ray_origins
             self.ray_directions = dispersion.ray_directions
+        debug_print('get_initial_rays', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
         
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()[bands_idx]
@@ -418,8 +425,16 @@ class ObjectDispersion:
         # Use logarithmic band center frequencies
         frequency = np.sqrt(freq_bands[0] * freq_bands[1])
 
+        # compute listener ray origin and direction
+        vertices, normals, faces = _load_mesh(config_obj, 0)
+        vertices = _world_to_local(vertices, positions, rotations)
+        mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True, validate=True)
+        mesh = mesh.apply_scale(1.15)
+        listener_origin = self._find_outside_point(mesh, listener_position, position)
+        listener_direction = listener_origin - listener_position
+
         # Get rays intensity
-        ray_intensities = self._get_rays_radiation(dispersion, frequency, sound_speed)
+        ray_intensities = self._get_rays_radiation(dispersion, listener_origin, listener_direction, frequency, sound_speed)
 
         # Rigid transform rays data by position and rotation
         ray_origins, ray_directions = self._transform_rays(position, rotation)
@@ -451,7 +466,38 @@ class ObjectDispersion:
 
         return world_origins, world_directions
 
-    def _get_rays_radiation(self, dispersion: ObjectDispersionPattern, frequency: float, sound_speed: float) -> np.ndarray:
+    def _find_outside_point(self, mesh: trimesh.Trimesh, p1: np.ndarray, p2: np.ndarray, n_steps: int = 200, safety: float = 1e-3) -> np.ndarray:
+        """
+        March from p1 toward p2 and return the first point that is outside
+        the mesh (plus a small margin). No ray casting used.
+        """
+        p1 = p1.ravel().astype(float)
+        p2 = p2.ravel().astype(float)
+        direction = p2 - p1
+        length = np.linalg.norm(direction)
+        direction /= length
+
+        # Sample along the segment [p1, p2]
+        ts = np.linspace(0.0, length, n_steps)
+        samples = p1[None, :] + ts[:, None] * direction[None, :]
+
+        # Find first sample classified as outside
+        for i, s in enumerate(samples):
+            if not is_inside_by_sdf(mesh, s):
+                # Bisect between previous (inside) and this (outside) for precision
+                lo, hi = (samples[i - 1], s) if i > 0 else (p1, s)
+                for _ in range(30):
+                    mid = 0.5 * (lo + hi)
+                    if _is_inside_wn(mesh, mid):
+                        lo = mid
+                    else:
+                        hi = mid
+                # hi is just outside the surface -> push out a bit for safety
+                return (hi + safety * direction).reshape(1, 3)
+
+        raise RuntimeError("No outside point found along the segment.")
+
+    def _get_rays_radiation(self, dispersion: ObjectDispersionPattern, listener_origin: np.ndarray, listener_direction: np.ndarray, frequency: float, sound_speed: float) -> np.ndarray:
         """
         Get radiation strength per ray at a given frequency.
         Returns shape (n_rays,).
@@ -459,13 +505,16 @@ class ObjectDispersion:
         n_rays = self.ray_origins.shape[0]
         total_intensities = np.zeros(n_rays)
 
+        ray_origins = np.append(self.ray_origins, listener_origin)
+        ray_directions = np.append(self.ray_directions, listener_direction)
+
         for radiator in dispersion.radiators:
             # Frequency weight (Lorentzian)
             f0 = radiator.frequency
             Q = 2 * np.pi * f0 * radiator.t60 / (3 * np.log(10))
             weight = 1.0 / (1.0 + ((frequency - f0) / (f0 / (2 * Q))) ** 2)
 
-            strengths = radiator.get_radiation_at_direction(ray_origins=self.ray_origins, ray_directions=self.ray_directions, mesh_center=self.mesh_center, sound_speed=sound_speed)
+            strengths = radiator.get_radiation_at_direction(ray_origins=ray_origins, ray_directions=ray_directions, mesh_center=self.mesh_center, sound_speed=sound_speed)
             total_intensities += weight * radiator.gain * strengths
 
         # Normalize to [0, 1]

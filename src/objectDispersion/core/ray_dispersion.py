@@ -86,13 +86,14 @@ class RayDispersion:
         _ = self.entity_manager.register('dispersion_patterns', self.dispersion)
         debug_print('Dispersion_patterns builded')
 
-    def get_source_positions_and_rays(self, obj_idx: int, frame_idx: int, bands_idx: int, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_source_positions_and_rays(self, obj_idx: int, listener_position: np.ndarray, frame_idx: int, bands_idx: int, n_rays: int = 64) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Get source positions and ray directions at object boundaries.
 
         This is the main function called by AcousticEngine to get
         the initial ray distribution for acoustic propagation.
 
+        Accounts for listener position, for direct ray
         Accounts for occluded faces from OccludedVertices from SharedTextStorage.
 
         Args:
@@ -140,7 +141,7 @@ class RayDispersion:
 
         # Rigid trasform source_positions and ray_directions to match positions, rotations
         sound_speed = config.acoustic_domain.acoustic_shader.sound_speed
-        ray_origins, ray_directions, ray_intensities = self.dispersion_calculator.get_initial_rays(self.dispersion, source_pos, source_rot, sound_speed, bands_idx)
+        ray_origins, ray_directions, ray_intensities = self.dispersion_calculator.get_initial_rays(self.dispersion, listener_position, source_pos, source_rot, sound_speed, bands_idx)
 
         # Get object geometry
         vertices, normals, faces = _load_mesh(config_obj, frame_idx)
