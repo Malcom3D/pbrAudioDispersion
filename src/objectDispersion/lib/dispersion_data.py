@@ -63,7 +63,7 @@ class ModalRadiator:
         Args:
             ray_origins: Shape (n_rays, 3) - mesh centroids in world/local coords
             ray_directions: Shape (n_rays, 3) - face normals (unit vectors)
-            mesh_center: Shape (3,) - reference center of the original mesh
+            mesh_center: Shape (1,3) - reference center of the original mesh
             sound_speed: float - outside medium sound speed
 
         Returns:

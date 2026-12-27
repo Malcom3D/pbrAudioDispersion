@@ -118,7 +118,7 @@ class ObjectDispersion:
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True, validate=True)
 
         # Get mesh center
-        self.mesh_center = mesh.center_mass
+        self.mesh_center = np.mean(vertices, axis=0)
 
         # Compute acoustic wavefront for ray origins/directions
         mesh = mesh.apply_scale(1.15)
@@ -175,7 +175,7 @@ class ObjectDispersion:
 
         # more than n_rays
         elif n_tris > n_rays * 2:
-            sampled_points, face_index = trimesh.sample.sample_surface_even(mesh=mesh, count=1024)
+            sampled_points, face_index = trimesh.sample.sample_surface_even(mesh=mesh, count=n_rays)
             mesh = mesh.submesh([face_index])[0]
             mesh.fix_normals()
             mesh.process(validate=True)
@@ -417,7 +417,7 @@ class ObjectDispersion:
             self.mesh_center = dispersion.mesh_center
             self.ray_origins = dispersion.ray_origins
             self.ray_directions = dispersion.ray_directions
-        debug_print('get_initial_rays', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
+        debug_print('get_initial_rays', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape, 'listener_position', listener_position.shape)
         
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()[bands_idx]
@@ -426,12 +426,27 @@ class ObjectDispersion:
         frequency = np.sqrt(freq_bands[0] * freq_bands[1])
 
         # compute listener ray origin and direction
+        for obj in self.config.objects:
+            if obj.idx == dispersion.obj_idx:
+                config_obj = obj
+                break
+
         vertices, normals, faces = _load_mesh(config_obj, 0)
-        vertices = _world_to_local(vertices, positions, rotations)
+        vertices = _world_to_local(vertices, position, rotation)
+
         mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True, validate=True)
         mesh = mesh.apply_scale(1.15)
-        listener_origin = self._find_outside_point(mesh, listener_position, position)
-        listener_direction = listener_origin - listener_position
+
+        # Get listener position in mesh local coordinates
+        listener_position = _world_to_local(listener_position, position, rotation)
+
+        # Get listener ray origin in mesh local coordinates
+        listener_origin = self._find_outside_point(mesh, self.mesh_center, listener_position)
+        debug_print('get_initial_rays', 'listener_origin', listener_origin.shape)
+
+        # Get listener ray direction in mesh local coordinates
+        listener_direction = listener_position - listener_origin
+        debug_print('get_initial_rays', 'listener_origin', listener_origin.shape, 'listener_direction', listener_direction.shape)
 
         # Get rays intensity
         ray_intensities = self._get_rays_radiation(dispersion, listener_origin, listener_direction, frequency, sound_speed)
@@ -439,6 +454,7 @@ class ObjectDispersion:
         # Rigid transform rays data by position and rotation
         ray_origins, ray_directions = self._transform_rays(position, rotation)
 
+        debug_print('get_initial_rays final', 'listener_origin', listener_origin.shape, 'listener_direction', listener_direction.shape, 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
         return ray_origins, ray_directions, ray_intensities
 
     def _transform_rays(self, position: np.ndarray, rotation: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -483,12 +499,12 @@ class ObjectDispersion:
 
         # Find first sample classified as outside
         for i, s in enumerate(samples):
-            if not is_inside_by_sdf(mesh, s):
+            if not _is_inside_wn(mesh.vertices, mesh.faces, s):
                 # Bisect between previous (inside) and this (outside) for precision
                 lo, hi = (samples[i - 1], s) if i > 0 else (p1, s)
                 for _ in range(30):
                     mid = 0.5 * (lo + hi)
-                    if _is_inside_wn(mesh, mid):
+                    if _is_inside_wn(mesh.vertices, mesh.faces, mid):
                         lo = mid
                     else:
                         hi = mid
@@ -505,8 +521,10 @@ class ObjectDispersion:
         n_rays = self.ray_origins.shape[0]
         total_intensities = np.zeros(n_rays)
 
-        ray_origins = np.append(self.ray_origins, listener_origin)
-        ray_directions = np.append(self.ray_directions, listener_direction)
+        ray_origins = self.ray_origins
+        ray_origins[-1] = listener_origin
+        ray_directions = self.ray_directions
+        ray_directions[-1] = listener_direction
 
         for radiator in dispersion.radiators:
             # Frequency weight (Lorentzian)
