@@ -25,6 +25,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial import cKDTree
 
 from pbrAudioCommon import EntityManager
+from pbrAudioCommon import debug_print, set_debug, set_debug_prefix
 from pbrAudioCommon import _parse_lib, _load_mesh, _load_pose, _world_to_local, _euler_to_rotation_matrix, _points_in_mesh, _any_triangle_contact
 
 from .dispersion_data import ObjectDispersionPattern, ModalRadiator
@@ -46,6 +47,9 @@ class ObjectDispersion:
         self.config = self.entity_manager.get('config')
 #        self.cache_path = self.config.system.cache_path
 #        os.makedirs(self.cache_path, exist_ok=True)
+
+        set_debug(self.config.system.debug)
+        set_debug_prefix(self.__class__.__name__)
 
         # Get frequency bands from pbrAudioRay config
         self.frequency_bands = self.entity_manager.get('frequency_bands')
@@ -132,6 +136,8 @@ class ObjectDispersion:
                 cavities_direction = np.tile(cavities_center, (cavities_origin.shape[0], 1))
                 cavities_directions = np.append(cavities_direction, cavities_directions)
 
+        debug_print('Check for inlet/concavity: cavities_origins, cavities_origins.shape, 'cavities_directions', cavities_directions)
+
         n_rays = n_rays - cavities_origins.shape[0] if not cavities_origins.shape[0] == 0 else n_rays
 
         n_tris = mesh.convex_hull.faces.shape[0]
@@ -144,18 +150,21 @@ class ObjectDispersion:
             directions = - (ray_origins - mesh.centroid)
             norm = np.linalg.norm(directions, axis=1, keepdims=True)
             ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
+            debug_print('less than 1/2 n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         elif n_tris < n_rays * 1/3 and n_verts < n_rays * 2/3 and n_rays * 1/2 <= n_tris + n_verts <= n_rays:
             ray_origins = mesh.convex_hull.vertices
             directions = - (ray_origins - mesh.centroid)
             norm = np.linalg.norm(directions, axis=1, keepdims=True)
             ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
+            debug_print('less than n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         # close to n_rays
         elif n_rays < n_tris <= n_rays * 2:
             mesh = mesh.convex_hull.simplify_quadric_decimation(face_count=n_rays/3)
             ray_origins = np.append(mesh.triangles_center, mesh.vertices)
             ray_directions = np.append(mesh.face_normals, mesh.vertex_normals)
+            debug_print('close to n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         # more than n_rays
         elif n_tris > n_rays * 2:
@@ -165,9 +174,12 @@ class ObjectDispersion:
             mesh.process(validate=True)
             ray_origins = mesh.triangles_center
             ray_directions = mesh.face_normals
+            debug_print('more than n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         self.ray_origins = np.append(ray_origins, cavities_origins)
         self.ray_directions = np.append(ray_directions, cavities_directions)
+
+        debug_print('Final ray data:', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
 
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()
@@ -198,7 +210,7 @@ class ObjectDispersion:
         lib_file = f"{modal_path}/{lib_name}.lib"
 
         if not os.path.exists(lib_file):
-            print(f"Warning: Modal model not found for {config_obj.name}, using fallback")
+            debug_print(f"Warning: Modal model not found for {config_obj.name}, using fallback")
             return self._create_fallback_modal_data(config_obj)
 
         return _parse_lib(lib_file)
@@ -394,6 +406,7 @@ class ObjectDispersion:
 
     def get_initial_rays(self, dispersion: ObjectDispersionPattern, position: np.ndarray, rotation: np.ndarray, sound_speed: float, bands_idx: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         # Get rays data
+        debug_print('get_initial_rays', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
         if self.mesh_center is None or self.ray_origins is None or self.ray_directions is None:
             self.mesh_center = dispersion.mesh_center
             self.ray_origins = dispersion.ray_origins
@@ -470,7 +483,7 @@ class ObjectDispersion:
         n_vertices = len(vertices)
 #        mode_shape = np.zeros((n_vertices, 3))
 
-#        print('_compute_mode_shape n_vertices', n_vertices, 'gains', gains.shape)
+#        debug_print('_compute_mode_shape n_vertices', n_vertices, 'gains', gains.shape)
 
         # Gains represent displacement amplitude at each vertex
         # The direction is along the vertex normal (for bending modes)
@@ -684,7 +697,7 @@ class ObjectDispersion:
         with open(filepath, 'wb') as f:
             pickle.dump(dispersion, f)
 
-        print(f"Saved dispersion pattern for {name} to {filepath}")
+        debug_print(f"Saved dispersion pattern for {name} to {filepath}")
 
     def load_dispersion(self, obj_name: str) -> Optional[ObjectDispersionPattern]:
         """Load dispersion pattern from cache."""
