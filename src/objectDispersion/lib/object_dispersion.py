@@ -285,7 +285,7 @@ class ObjectDispersion:
 
         # Check which components is inside the original mesh
         for component in components:
-            if len(comp.faces) == 0:
+            if len(component.faces) == 0:
                 continue
             is_inside = _points_in_mesh(component.vertices, mesh.vertices, mesh.faces)
             if np.all(is_inside):
