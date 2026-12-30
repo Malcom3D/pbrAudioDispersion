@@ -68,6 +68,8 @@ class RayDispersion:
         Returns:
             ObjectDispersionPattern with dispersion information
         """
+        config = self.entity_manager.get('config')
+
         if self.dispersion is not None:
             return
 
