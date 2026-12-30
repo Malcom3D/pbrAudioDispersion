@@ -455,6 +455,8 @@ class ObjectDispersion:
         ray_origins, ray_directions = self._transform_rays(position, rotation)
 
         debug_print('get_initial_rays final', 'listener_origin', listener_origin.shape, 'listener_direction', listener_direction.shape, 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
+        debug_print('get_initial_rays final', 'source_origins', source_origins[0])
+        debug_print('get_initial_rays final', 'listener_position', listener_position[0])
         return ray_origins, ray_directions, ray_intensities
 
     def _transform_rays(self, position: np.ndarray, rotation: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
