@@ -76,9 +76,13 @@ class RayDispersion:
 
         for dispersion_idx in dispersion_patterns.keys():
             if dispersion_patterns[dispersion_idx].obj_idx == obj_idx:
-                self.dispersion = dispersion_patterns[dispersion_idx]
-                debug_print('Dispersion_patterns found in EntityManager')
-                return
+                if dispersion_patterns[dispersion_idx].ray_origins.shape[0] == config.system.number_of_rays:
+                    self.dispersion = dispersion_patterns[dispersion_idx]
+                    debug_print('Dispersion_patterns found in EntityManager')
+                    return
+                else:
+                    self.entity_manager.unregister('dispersion_patterns', dispersion_idx)
+                    break
             self.dispersion = None
 
         
