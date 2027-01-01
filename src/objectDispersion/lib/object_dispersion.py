@@ -87,6 +87,7 @@ class ObjectDispersion:
         Returns:
             ObjectDispersionPattern containing all dispersion information
         """
+        asked_rays = n_rays
         config = self.config
 
         # Find object config
@@ -110,6 +111,7 @@ class ObjectDispersion:
 
         if not config_obj.static:
             positions = positions[frame_idx]
+            rotations = rotations[frame_idx]
 
         # Compute local vertices
         vertices = _world_to_local(vertices, positions, rotations)
@@ -200,7 +202,8 @@ class ObjectDispersion:
             vertices=vertices,
             normals=normals,
             faces=faces,
-            freq_bands=freq_bands
+            freq_bands=freq_bands,
+            asked_rays=n_rays
         )
 
 #        # Save to cache
@@ -304,7 +307,7 @@ class ObjectDispersion:
             "convex_hull": hull,
         }
 
-    def _compute_dispersion(self, config_obj: Any, modal_data: Dict[str, Any], vertices: np.ndarray, normals: np.ndarray, faces: np.ndarray, freq_bands: List[Tuple[float, float]]) -> ObjectDispersionPattern:
+    def _compute_dispersion(self, config_obj: Any, modal_data: Dict[str, Any], vertices: np.ndarray, normals: np.ndarray, faces: np.ndarray, freq_bands: List[Tuple[float, float]], asked_rays: int) -> ObjectDispersionPattern:
         """
         Compute the complete dispersion pattern for an object.
 
@@ -408,7 +411,8 @@ class ObjectDispersion:
             total_radiated_energy=total_energy,
             mesh_center=self.mesh_center,
             ray_origins=self.ray_origins,
-            ray_directions=self.ray_directions
+            ray_directions=self.ray_directions,
+            asked_rays=asked_rays
         )
 
         return dispersion_pattern

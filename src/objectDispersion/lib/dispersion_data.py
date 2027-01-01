@@ -152,6 +152,9 @@ class ObjectDispersionPattern:
     energy_per_mode: np.ndarray  # Shape (n_modes,)
     total_radiated_energy: float
 
+    # Asked number of rays for rebuild check
+    asked_rays: int = None
+
     # Cached rays data
     mesh_center: np.ndarray = None
     ray_origins: np.ndarray = None
