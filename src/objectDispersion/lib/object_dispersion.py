@@ -442,11 +442,11 @@ class ObjectDispersion:
 
         # Get listener ray origin in mesh local coordinates
         listener_origin = self._find_outside_point(mesh, self.mesh_center, listener_position)
-        debug_print('get_initial_rays', 'listener_origin', listener_origin.shape)
+        debug_print('get_initial_rays', config_obj.name, 'listener_origin', listener_origin.shape)
 
         # Get listener ray direction in mesh local coordinates
         listener_direction = listener_position - listener_origin
-        debug_print('get_initial_rays', 'listener_origin', listener_origin.shape, 'listener_direction', listener_direction.shape)
+        debug_print('get_initial_rays', config_obj.name, 'listener_origin', listener_origin.shape, 'listener_direction', listener_direction.shape)
 
         # Get rays intensity
         ray_intensities = self._get_rays_radiation(dispersion, listener_origin, listener_direction, frequency, sound_speed)
@@ -454,9 +454,9 @@ class ObjectDispersion:
         # Rigid transform rays data by position and rotation
         ray_origins, ray_directions = self._transform_rays(position, rotation)
 
-        debug_print('get_initial_rays final', 'listener_origin', listener_origin.shape, 'listener_direction', listener_direction.shape, 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
-        debug_print('get_initial_rays final', 'position', position)
-        debug_print('get_initial_rays final', 'listener_position', listener_position[0])
+        debug_print('get_initial_rays final', config_obj.name, 'listener_origin', listener_origin.shape, 'listener_direction', listener_direction.shape, 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape, 'ray_intensities', ray_intensities.shape)
+        debug_print('get_initial_rays final', config_obj.name, 'position', position)
+        debug_print('get_initial_rays final', config_obj.name, 'listener_position', listener_position[0])
         return ray_origins, ray_directions, ray_intensities
 
     def _transform_rays(self, position: np.ndarray, rotation: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
