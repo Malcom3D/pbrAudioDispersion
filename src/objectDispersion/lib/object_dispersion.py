@@ -311,8 +311,8 @@ class ObjectDispersion:
         Args:
             config_obj: Object configuration
             modal_data: Modal model data
-            vertices: Vertex positions
-            normals: Vertex normals
+            vertices: Vertex local positions
+            normals: Vertex local normals
             faces: Face indices
             freq_bands: Frequency bands from pbrAudioRay config
 
