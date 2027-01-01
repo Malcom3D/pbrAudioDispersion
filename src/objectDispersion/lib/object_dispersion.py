@@ -136,7 +136,7 @@ class ObjectDispersion:
                 cavities_direction = -(cavities_origins - cavities_center)
                 cavities_directions = np.append(cavities_direction, cavities_directions, axis=0)
 
-        debug_print('Check for inlet/concavity: cavities_origins', cavities_origins.shape, 'cavities_directions', cavities_directions.shape)
+        debug_print(config_obj.name, 'Check for inlet/concavity: cavities_origins', cavities_origins.shape, 'cavities_directions', cavities_directions.shape)
 
         n_rays = n_rays - cavities_origins.shape[0] if not cavities_origins.shape[0] == 0 else n_rays
 
@@ -149,6 +149,8 @@ class ObjectDispersion:
         n_tris = mesh.convex_hull.faces.shape[0]
         n_verts = mesh.convex_hull.vertices.shape[0]
 
+        debug_print(config_obj.name, 'n_tris', n_tris, 'n_verts', n_verts)
+
         # Less than 1/2 n_rays
         if n_tris < n_rays * 1/6 and n_verts < n_rays * 1/2 and n_tris + n_verts < n_rays * 1/2:
             sampled_points, _ = trimesh.sample.sample_surface_even(mesh=mesh, count=n_rays)
@@ -156,7 +158,7 @@ class ObjectDispersion:
             directions = ray_origins - mesh.centroid
             norm = np.linalg.norm(directions, axis=1, keepdims=True)
             ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
-            debug_print('less than 1/2 n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
+            debug_print(config_obj.name, 'less than 1/2 n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         # Less than n_rays
         elif n_tris < n_rays * 1/3 and n_verts < n_rays * 2/3 and n_rays * 1/2 <= n_tris + n_verts <= n_rays:
@@ -164,29 +166,29 @@ class ObjectDispersion:
             directions = ray_origins - mesh.centroid
             norm = np.linalg.norm(directions, axis=1, keepdims=True)
             ray_directions = np.divide(directions, norm, out=np.zeros_like(directions), where=norm != 0)
-            debug_print('less than n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
+            debug_print(config_obj.name, 'less than n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         # close to n_rays
         elif n_rays < n_tris <= n_rays * 2:
             mesh = mesh.convex_hull.simplify_quadric_decimation(face_count=n_rays/3)
             ray_origins = np.append(mesh.triangles_center, mesh.vertices, axis=0)
             ray_directions = np.append(mesh.face_normals, mesh.vertex_normals, axis=0)
-            debug_print('close to n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
+            debug_print(config_obj.name, 'close to n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
-        # more than n_rays
-        elif n_tris > n_rays * 2:
+        # none of before
+        else:
             sampled_points, face_index = trimesh.sample.sample_surface_even(mesh=mesh, count=n_rays)
             mesh = mesh.submesh([face_index])[0]
             mesh.fix_normals()
             mesh.process(validate=True)
             ray_origins = mesh.triangles_center
             ray_directions = mesh.face_normals
-            debug_print('more than n_rays', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
+            debug_print(config_obj.name, 'none of before', 'ray_origins', ray_origins.shape, 'ray_directions', ray_directions.shape)
 
         self.ray_origins = np.append(ray_origins, cavities_origins, axis=0)
         self.ray_directions = np.append(ray_directions, cavities_directions, axis=0)
 
-        debug_print('Final ray data:', 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
+        debug_print('Final ray data:', config_obj.name, 'self.ray_origins', self.ray_origins.shape, 'self.ray_directions', self.ray_directions.shape)
 
         # Get frequency bands from pbrAudioRay config
         freq_bands = self.frequency_bands.get_bands()
